@@ -1,0 +1,19 @@
+{
+  "name": "sao-game-manager",
+  "version": "1.76.3",
+  "description": "SillyTavern Game Manager with a dedicated Sword Art Online Living World integration profile.",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "build": "node --check server.js && node --check index.js",
+    "lint": "node --check server.js && node --check index.js",
+    "test": "node --test core/*.test.js"
+  },
+  "dependencies": {
+    "@fortawesome/fontawesome-free": "^6.7.2",
+    "express": "^4.21.2",
+    "jquery": "^3.7.1"
+  }
+}
