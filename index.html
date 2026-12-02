@@ -1,5 +1,5 @@
 <!-- Game Manager — DOM templates. The floating window is moved to <body>; the
-     settings block is appended to #extensions_settings. Dynamic content is
+     settings block is appended to the active SillyTavern extension settings container. Dynamic content is
      rendered by the JS modules. -->
 
 <!-- Floating, draggable, resizable game manager window -->
@@ -39,7 +39,7 @@
         <div class="inline-drawer-content">
             <div class="gm_settings_warning">
                 <i class="fa-solid fa-triangle-exclamation"></i>
-                <span>Do not forget to put the macros <code>{{gamemaster-low-priority}}</code> and <code>{{gamemaster-high-priority}}</code> in your prompt in order for them to work.</span>
+                <span>SAO chats use native SillyTavern prompt injection by default. The <code>{{gamemaster-low-priority}}</code> and <code>{{gamemaster-high-priority}}</code> macros remain available as an optional fallback.</span>
             </div>
             <div class="gm_settings_warning gm_settings_warning_danger" id="gm_no_profile_warning" style="display:none;">
                 <i class="fa-solid fa-plug-circle-exclamation"></i>
