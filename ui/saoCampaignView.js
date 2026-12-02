@@ -1,6 +1,7 @@
-// Read-only SAO v7.3 campaign dashboard. The campaign record is populated by
-// core/saoV73Parser.js from the card's own WORLD STATE / COMBAT HUD; this view
-// makes that synchronized state visible without replacing the native HUD.
+// SAO Living World v8.2.0 Campaign Dashboard (Definitive Edition).
+// Displays synchronized v8.2 World State, Era/Lane/Branch, Clock/UW Clock,
+// Location hierarchy, Player identity/wallet, Party/Scene NPCs, Live Combat,
+// Quick Battle controls, and portable CAMPAIGN SAVE Export / Import.
 
 import { stateManager } from "../core/stateManager.js";
 import { progression } from "../core/progression.js";
@@ -10,7 +11,14 @@ import { gmSettings, getQuickBattle, setQuickBattle } from "../core/features.js"
 import {
     ensureJournal, activeEncounter, pendingNarration, journalStatusLine,
 } from "../core/saoCombat/saoQuickBattleJournal.js";
-import { narrateCompletedBattle, queueSaoHistoryForNarration } from "../inject/saoQuickBattle.js";
+import { narrateCompletedBattle } from "../inject/saoQuickBattle.js";
+import {
+    buildPortableCampaignSave,
+    parseSao82WithMetrics,
+    syncStateFromSao82,
+} from "../core/adapters/sao82/index.js";
+import { gmNotify } from "../core/debug.js";
+import { fadeOutRemove } from "../util/fx.js";
 
 function line(label, value) {
     if (value === null || value === undefined || String(value).trim() === "") return null;
@@ -41,9 +49,13 @@ function sheetSummary(sheet, fallbackName = "") {
     const mp = (sheet.resources || []).find(r => /^(?:mp|mana)$/i.test(String(r.name || "")));
     const p = progression.trackOf(sheet);
     const knownLevel = sheet.progression?.level_known !== false && sheet.progression?.level !== null && sheet.progression?.level !== undefined;
-    const parts = [knownLevel ? `Lv ${p.level}` : "Level unreported"];
-    if (isSaoTree(sheet.skillTree) && knownLevel) parts.push(`XP ${p.exp}/${saoXpToNext(p.level)}`, `${p.skill_points} SP`);
-    else if (isSaoTree(sheet.skillTree) && p.skill_points > 0) parts.push(`${p.skill_points} SP`);
+    const parts = [knownLevel ? `Lv ${p.level}` : "Level unknown"];
+    if (isSaoTree(sheet.skillTree) && knownLevel) {
+        const expNext = sheet.progression?.exp_next || saoXpToNext(p.level);
+        parts.push(`XP ${p.exp}/${expNext}`, `${p.skill_points} SP`);
+    } else if (isSaoTree(sheet.skillTree) && p.skill_points > 0) {
+        parts.push(`${p.skill_points} SP`);
+    }
     if (hp) parts.push(`HP ${hp.value ?? 0}/${hp.max ?? "?"}`);
     if (mp) parts.push(`MP ${mp.value ?? 0}/${mp.max ?? "?"}`);
     const conditions = (sheet.statuses || []).map(s => s.name).filter(Boolean).slice(0, 3);
@@ -51,12 +63,86 @@ function sheetSummary(sheet, fallbackName = "") {
     return `${sheet.name || fallbackName}: ${parts.join(" · ")}`;
 }
 
-export function renderSaoCampaign(container) {
+function openPortableSaveModal(mode = "export") {
+    const data = stateManager.getData();
+    const overlay = $("<div>").addClass("gm_modal_overlay");
+    const dialog = $("<div>").addClass("gm_modal");
+    const close = () => fadeOutRemove(overlay);
+    const isExport = mode === "export";
+
+    const textarea = $("<textarea>")
+        .addClass("gm_modal_textarea")
+        .prop("readonly", isExport)
+        .attr("placeholder", isExport ? "" : "Paste a CAMPAIGN SAVE block from an SAO Living World v8.2.0 chat here...")
+        .val(isExport ? buildPortableCampaignSave(data) : "");
+
+    const actions = $("<div>").addClass("gm_modal_actions");
+    actions.append($("<button>").attr("type", "button").addClass("menu_button").text("Close").on("click", close));
+
+    if (isExport) {
+        const copyBtn = $("<button>").attr("type", "button").addClass("menu_button gm_modal_save").text("Copy Save Block");
+        copyBtn.on("click", async () => {
+            try {
+                await navigator.clipboard?.writeText(String(textarea.val() || ""));
+                gmNotify("Copied CAMPAIGN SAVE to clipboard.", "success");
+            } catch {
+                gmNotify("Select the text and copy manually.", "info");
+            }
+        });
+        actions.append(copyBtn);
+    } else {
+        const importBtn = $("<button>").attr("type", "button").addClass("menu_button gm_modal_save").text("Import Save");
+        importBtn.on("click", () => {
+            const raw = String(textarea.val() || "").trim();
+            if (!raw) {
+                gmNotify("Paste a CAMPAIGN SAVE block first.", "warning");
+                return;
+            }
+            const parsed = parseSao82WithMetrics(raw);
+            if (!parsed?.detected) {
+                gmNotify("Could not detect SAO HUD or CAMPAIGN SAVE fields in that text.", "warning");
+                return;
+            }
+            const res = syncStateFromSao82(data, parsed, { source: "manual_import" });
+            if (res.changed) {
+                stateManager.emitChange("sao_save_imported");
+                gmNotify("Imported CAMPAIGN SAVE into active chat state.", "success");
+                close();
+            } else {
+                gmNotify("No new changes detected in save block.", "info");
+            }
+        });
+        actions.append(importBtn);
+    }
+
+    dialog.append(
+        $("<b>").text(isExport ? "Export Portable CAMPAIGN SAVE" : "Import CAMPAIGN SAVE"),
+        $("<div>").addClass("gm_modal_hint").text(
+            isExport
+                ? "Matches the SAO Living World v8.2.0 save format — paste into a new chat or keep as a backup."
+                : "Parses a v8.2 CAMPAIGN SAVE or WORLD STATE block into the current chat's persistent state."
+        ),
+        textarea,
+        actions,
+    );
+    overlay.append(dialog).appendTo("body");
+    overlay.on("mousedown", e => { if (e.target === overlay[0]) close(); });
+}
+
+export function renderSaoCampaign(container, opts = {}) {
     const data = stateManager.getData();
     const campaign = data.saoCampaign;
     const wrap = $("<div>").addClass("gm_list gm_sao_campaign");
-    if (!campaign || typeof campaign !== "object") {
-        wrap.append($("<div>").addClass("gm_empty").text("The SAO campaign dashboard appears after the card prints its first WORLD STATE or COMBAT HUD."));
+    if (!campaign || typeof campaign !== "object" || !campaign.active) {
+        const emptyBox = $("<div>").addClass("gm_empty").text(
+            "The SAO v8.2 Campaign Dashboard activates automatically after the card prints its first WORLD STATE, COMBAT HUD, or CAMPAIGN SAVE."
+        );
+        const importWrap = $("<div>").addClass("gm_sao_qb_buttons");
+        const importBtn = $("<button>").attr("type", "button").addClass("menu_button gm_small_btn")
+            .append($("<i>").addClass("fa-solid fa-file-import"), $("<span>").text(" Import CAMPAIGN SAVE"));
+        importBtn.on("click", () => openPortableSaveModal("import"));
+        importWrap.append(importBtn);
+        wrap.append(emptyBox, importWrap);
         container.append(wrap);
         return;
     }
@@ -64,63 +150,108 @@ export function renderSaoCampaign(container) {
     const era = campaign.era || {};
     const heading = $("<div>").addClass("gm_sao_campaign_hero");
     heading.append(
-        $("<div>").addClass("gm_sao_campaign_kicker").text("SWORD ART ONLINE · LIVING WORLD"),
-        $("<div>").addClass("gm_sao_campaign_title").text(era.code || "Active SAO Campaign"),
+        $("<div>").addClass("gm_sao_campaign_kicker").text(`SWORD ART ONLINE · LIVING WORLD v${campaign.version || "8.2.0"}`),
+        $("<div>").addClass("gm_sao_campaign_title").text(
+            [era.code, era.eraName].filter(Boolean).join(" — ") || "Active SAO Campaign"
+        ),
     );
     const tags = $("<div>").addClass("gm_sao_campaign_chips");
     if (era.lane) tags.append(chip(`LANE · ${era.lane}`));
     if (era.branch) tags.append(chip(era.branch, "branch"));
+    if (campaign.location?.inTransit) tags.append(chip("IN TRANSIT", "branch"));
     if (campaign.modes?.length) for (const mode of campaign.modes) tags.append(chip(mode, "mode"));
     if (campaign.mirror) tags.append(chip(`Mirror · ${campaign.mirror}`, "mirror"));
     heading.append(tags);
-    if (campaign.dayLine) heading.append($("<div>").addClass("gm_sao_campaign_clock").text(campaign.dayLine));
+
+    const clockText = campaign.day?.raw || campaign.dayLine || "";
+    if (clockText) heading.append($("<div>").addClass("gm_sao_campaign_clock").text(clockText));
+    if (campaign.day?.uw) {
+        heading.append($("<div>").addClass("gm_entry_meta").text(`Underworld Accelerated Time: ${campaign.day.uw}`));
+    }
     wrap.append(heading);
 
+    const locText = campaign.location?.raw || campaign.place || "";
     const overview = [
-        line("Location", campaign.place),
+        line("Location", locText),
         line("Campaign objective", campaign.campaignObjective),
         line("Source", campaign.source),
         line("Active arc", campaign.arc),
+        line("Tracks", campaign.tracks),
+        line("Divergence", campaign.divergence),
     ];
     const overviewSection = section("Campaign overview", overview);
     if (overviewSection) wrap.append(overviewSection);
 
     const findSheet = name => (data.characters || []).find(ch => String(ch.name || "").toLowerCase() === String(name || "").toLowerCase());
-    const playerName = campaign.identity?.name;
-    const player = findSheet(playerName);
+    const player = (data.characters || []).find(c => c.saoPlayer) || findSheet(campaign.identity?.name);
+    const playerName = player?.name || campaign.identity?.name;
     const playerLines = [];
     if (player) {
-        playerLines.push(line("Character", sheetSummary(player, playerName)));
-        const kit = player.traits?.find(t => String(t.name || "").toLowerCase() === "loadout");
-        if (kit?.value) playerLines.push(line("Equipment", kit.value));
-        const items = (player.inventory || []).filter(item => Number(item.qty) > 0).map(item => `${item.name} ×${item.qty ?? 1}`);
-        if (items.length) playerLines.push(line("Inventory", items.join(" · ")));
+        const pRow = $("<div>").addClass("gm_sao_campaign_line gm_sao_clickable").append(
+            $("<span>").addClass("gm_sao_campaign_label").text("Character"),
+            $("<span>").addClass("gm_sao_campaign_value").text(sheetSummary(player, playerName)),
+        );
+        if (typeof opts.onSelectCharacter === "function") {
+            pRow.on("click", () => opts.onSelectCharacter(player.id));
+        }
+        playerLines.push(pRow);
+        const wTrait = player.traits?.find(t => /^weapon$/i.test(String(t.name || "")));
+        const gTrait = player.traits?.find(t => /^gear$/i.test(String(t.name || "")));
+        const eqSummary = [wTrait?.value, gTrait?.value].filter(Boolean).join(" · ");
+        if (eqSummary) playerLines.push(line("Equipment", eqSummary));
+        const items = (player.inventory || []).filter(item => Number(item.qty) > 0 && !item.equipped).map(item => `${item.name} ×${item.qty ?? 1}`);
+        if (items.length) playerLines.push(line("Bag", items.join(" · ")));
     } else if (playerName) {
         playerLines.push(line("Character", playerName));
     }
-    if (campaign.activeWalletKey && campaign.wallets?.[campaign.activeWalletKey] !== undefined) {
-        playerLines.push(line("Active-world wallet", `${campaign.activeWalletKey} · ¤ ${campaign.wallets[campaign.activeWalletKey]}`));
+
+    const activeWallet = (data.sharedResources || []).find(r => r?.saoWalletKey === campaign.activeWalletKey);
+    if (activeWallet) {
+        playerLines.push(line("Active-world wallet", `${activeWallet.name} · ${Number(activeWallet.qty || 0).toLocaleString()} ${activeWallet.unit || campaign.currencyUnit || "col"}`));
     }
     const playerSection = section("Player sheet", playerLines);
     if (playerSection) wrap.append(playerSection);
 
-    if (campaign.activeParty?.length) {
-        const partyRows = campaign.activeParty.map(member => {
+    const partyMembers = campaign.party || campaign.activeParty || [];
+    if (partyMembers.length) {
+        const partyRows = partyMembers.map(member => {
             const sheet = findSheet(member.name);
             const extras = [member.weapon, member.role].filter(Boolean).join(" · ");
-            return line("Party member", `${sheetSummary(sheet, member.name)}${extras ? ` · ${extras}` : ""}`);
+            const row = line("Party member", `${sheetSummary(sheet, member.name)}${extras ? ` · ${extras}` : ""}`);
+            if (sheet && typeof opts.onSelectCharacter === "function") {
+                row.addClass("gm_sao_clickable").on("click", () => opts.onSelectCharacter(sheet.id));
+            }
+            return row;
         });
-        const partySection = section(`Active party · ${campaign.activeParty.length}`, partyRows);
+        const partySection = section(`Active party · ${partyMembers.length}`, partyRows);
         if (partySection) wrap.append(partySection);
     }
 
-    if (campaign.combat) {
+    if (campaign.sceneNpcs?.length || campaign.pairInteraction?.length) {
+        const sceneLines = [];
+        if (campaign.pairInteraction?.length) sceneLines.push(line("Pair interaction", campaign.pairInteraction.join(" ↔ ")));
+        if (campaign.sceneNpcs?.length) sceneLines.push(line("Scene NPCs", campaign.sceneNpcs.join(" · ")));
+        const npcSection = section("Scene cast", sceneLines);
+        if (npcSection) wrap.append(npcSection);
+    }
+
+    if (campaign.combat?.active) {
         const combat = campaign.combat;
         const combatRows = [];
-        if (combat.round !== null && combat.round !== undefined) combatRows.push(line("Round", combat.round));
-        if (combat.foes?.length) combatRows.push(line("Active foes", combat.foes.map(foe => `${foe.name} Lv ${foe.level ?? "?"} · ${foe.hp ?? "?"}/${foe.hpMax ?? "?"} HP`).join(" | ")));
-        if (combat.party?.length) combatRows.push(line("Combat party", combat.party.map(member => `${member.name}: ${member.hp ?? "?"}/${member.hpMax ?? "?"} HP${member.mp !== null && member.mp !== undefined ? ` · ${member.mp}/${member.mpMax ?? "?"} MP` : ""}`).join(" | ")));
-        if (combat.statuses?.length) combatRows.push(line("Combat statuses", combat.statuses.map(status => `${status.owner}: ${status.name} (${status.duration})`).join(" · ")));
+        if (combat.round != null) combatRows.push(line("Round", combat.round));
+        if (combat.foes?.length) {
+            combatRows.push(line("Active foes", combat.foes.map(foe =>
+                `${foe.name}${foe.count > 1 ? ` ×${foe.count}` : ""}${foe.sharedPool ? " [shared]" : ""} · ${foe.level != null ? `Lv ${foe.level}` : "Lv ?"} · ${foe.hp ?? "?"}/${foe.hpMax ?? "?"} HP`
+            ).join(" | ")));
+        }
+        if (combat.party?.length) {
+            combatRows.push(line("Combat party", combat.party.map(member =>
+                `${member.name}: ${member.hp ?? "?"}/${member.hpMax ?? "?"} HP${member.mp != null ? ` · ${member.mp}/${member.mpMax ?? "?"} MP` : ""}`
+            ).join(" | ")));
+        }
+        if (combat.statuses?.length) {
+            combatRows.push(line("Combat statuses", combat.statuses.map(status => `${status.owner}: ${status.name}${status.duration != null ? ` (${status.duration}t)` : ""}`).join(" · ")));
+        }
         if (combat.turnOrder) combatRows.push(line("Turn order", combat.turnOrder));
         const combatSection = section("Live combat", combatRows);
         if (combatSection) wrap.append(combatSection);
@@ -136,9 +267,9 @@ export function renderSaoCampaign(container) {
         if (threadSection) wrap.append(threadSection);
     }
 
-    // ---- SAO Quick Battle panel (Part VII visibility requirements) ----
+    // ---- SAO Quick Battle panel ----
     const qbFeature = !!gmSettings().feature_sao_quick_battle;
-    const journal = campaign ? ensureJournal(campaign) : null;
+    const journal = ensureJournal(campaign);
     const enc = journal ? activeEncounter(journal) : null;
     const pending = journal ? pendingNarration(journal) : [];
     if (qbFeature) {
@@ -160,65 +291,51 @@ export function renderSaoCampaign(container) {
         qbBox.append(modeChip);
 
         const btnRow = $("<div>").addClass("gm_sao_qb_buttons");
-        const narrateBtn = $("<button>").addClass("menu_button gm_small_btn").text("Narrate Completed Battle")
-            .attr("title", "Narrates the completed quick battle(s) through the story model — the committed action history is injected; no combat is re-run and no user message is inserted.");
+        const narrateBtn = $("<button>").attr("type", "button").addClass("menu_button gm_small_btn").text("Narrate Completed Battle");
         narrateBtn.on("click", async () => {
             narrateBtn.prop("disabled", true).text("Narrating…");
             try { await narrateCompletedBattle(); } finally { narrateBtn.prop("disabled", false).text("Narrate Completed Battle"); }
         });
-        if (!pending.length) narrateBtn.prop("disabled", true).attr("title", "No completed quick battle is waiting for narration.");
-        const viewBtn = $("<button>").addClass("menu_button gm_small_btn").text("View Action History")
-            .attr("title", "Opens the campaign log with the quick battle action journal.");
-        viewBtn.on("click", () => {
-            const lines = [];
-            for (const e of journal || []) {
-                lines.push(`— ${e.encounterId}${e.location ? ` at ${e.location}` : ""} · ${e.rounds} round(s) · ${e.status} · narration ${e.narrationStatus}`);
-                for (const ev of e.events) lines.push(`  R${ev.round}: ${ev.actor || "?"}${ev.skillName ? ` uses ${ev.skillName}` : ""}${ev.targetName ? ` → ${ev.targetName}` : ""}${Number.isFinite(ev.damage) ? ` · ${ev.damage} dmg (${ev.hpBefore}→${ev.hpAfter})` : ""}${Number.isFinite(ev.healing) ? ` · heals ${ev.healing}` : ""}${ev.defeated ? " — DEFEATED" : ""}`);
-            }
-            const text = lines.length ? lines.join("\n") : "No quick battle history yet.";
-            const win = $("<div>").addClass("gm_modal_overlay").css({ position: "fixed", inset: 0, background: "rgba(0,0,0,.6)", zIndex: 9999, display: "flex", alignItems: "center", justifyContent: "center" });
-            const box = $("<div>").addClass("gm_sao_qb_history").css({ background: "var(--SmartThemeBlurTintColor, #111)", border: "1px solid #5eeaff55", borderRadius: 8, maxWidth: "min(680px, 90vw)", maxHeight: "70vh", overflow: "auto", padding: 16, whiteSpace: "pre-wrap", fontFamily: "monospace", fontSize: 12 });
-            box.text(text);
-            const close = $("<button>").addClass("menu_button").text("Close").css({ marginTop: 8 });
-            win.append($("<div>").append(box, close));
-            close.on("click", () => win.remove());
-            win.on("click", (ev) => { if (ev.target === win[0]) win.remove(); });
-            $("body").append(win);
-        });
-        const returnBtn = $("<button>").addClass("menu_button gm_small_btn").text("Return to Normal Narration")
-            .attr("title", "Turns the bolt off: the story model resumes full narrated combat; the pending quick battle history narrates first.");
+        if (!pending.length) narrateBtn.prop("disabled", true);
+
+        const returnBtn = $("<button>").attr("type", "button").addClass("menu_button gm_small_btn").text("Return to Normal Narration");
         returnBtn.on("click", () => {
             if (setQuickBattle(false)) narrateBtn.prop("disabled", true);
         });
-        btnRow.append(narrateBtn, viewBtn, returnBtn);
+        btnRow.append(narrateBtn, returnBtn);
         qbBox.append(btnRow);
-        const hint = $("<div>").addClass("gm_sao_campaign_note")
-            .text("Bolt ON: actions resolve mechanically (damage, MP, cooldowns, enemy turns) and are journaled. Bolt OFF: the next message narrates the recorded history through the story model, then normal SAO combat resumes. Rounds resolve exactly once.");
-        qbBox.append(hint);
         wrap.append(qbBox);
     }
 
+    // ---- Save & Portable CAMPAIGN SAVE Controls ----
     const saveRow = $("<div>").addClass("gm_sao_campaign_save_row");
     const savedAt = getManagerChatStore({ create: false })?.lastSavedAt;
     const saveStatus = $("<span>").addClass("gm_sao_campaign_save_status").text(
-        savedAt ? `Saved with this chat · ${new Date(savedAt).toLocaleTimeString()}` : "Automatically saved with this chat"
+        savedAt ? `Saved with chat · ${new Date(savedAt).toLocaleTimeString()}` : "Auto-saved with chat"
     );
-    const saveButton = $("<button>").addClass("menu_button gm_sao_campaign_save_button").text("Save now");
+    const btnGroup = $("<div>").addClass("gm_sao_qb_buttons");
+    const exportBtn = $("<button>").attr("type", "button").addClass("menu_button gm_sao_campaign_save_button")
+        .append($("<i>").addClass("fa-solid fa-file-export"), $("<span>").text(" Export Save"));
+    exportBtn.on("click", () => openPortableSaveModal("export"));
+
+    const importBtn = $("<button>").attr("type", "button").addClass("menu_button gm_sao_campaign_save_button")
+        .append($("<i>").addClass("fa-solid fa-file-import"), $("<span>").text(" Import Save"));
+    importBtn.on("click", () => openPortableSaveModal("import"));
+
+    const saveButton = $("<button>").attr("type", "button").addClass("menu_button gm_sao_campaign_save_button").text("Save now");
     saveButton.on("click", async () => {
         saveButton.prop("disabled", true).text("Saving…");
         const saved = await stateManager.flush();
         saveButton.prop("disabled", false).text("Save now");
         if (saved) {
-            saveStatus.text(`Saved with this chat · ${new Date().toLocaleTimeString()}`);
+            saveStatus.text(`Saved with chat · ${new Date().toLocaleTimeString()}`);
         } else {
-            saveStatus.text("No active chat metadata is available; reopen a chat and try again.");
+            saveStatus.text("No active chat metadata available.");
         }
     });
-    saveRow.append(saveStatus, saveButton);
+    btnGroup.append(exportBtn, importBtn, saveButton);
+    saveRow.append(saveStatus, btnGroup);
     wrap.append(saveRow);
 
-    const footnote = $("<div>").addClass("gm_sao_campaign_note")
-        .text("SAO campaign data is stored in this SillyTavern chat and restored when you reopen the same chat. Narrative canon, NPC decisions, divergence, and battle resolution remain with the SAO card.");
-    wrap.append(footnote);
     container.append(wrap);
 }

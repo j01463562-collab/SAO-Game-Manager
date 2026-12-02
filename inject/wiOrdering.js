@@ -20,6 +20,7 @@
 // - Opt-in per chat (feature_wi_ordering), off everywhere by default.
 
 import { getContext } from "../../../../extensions.js";
+import { getStEventTypes } from "../core/stCompat.js";
 import { gmSettings } from "../core/features.js";
 import { stateManager } from "../core/stateManager.js";
 import { logDebug } from "../core/debug.js";
@@ -93,7 +94,8 @@ function onEntriesLoaded(payload) {
 
 export function initWiOrdering() {
     const st = getContext();
-    const ev = st.event_types?.WORLDINFO_ENTRIES_LOADED;
+    const eventTypes = getStEventTypes(st);
+    const ev = eventTypes?.WORLDINFO_ENTRIES_LOADED;
     if (!ev) {
         logDebug("wiOrdering: this SillyTavern has no WORLDINFO_ENTRIES_LOADED event — feature inactive.");
         return;

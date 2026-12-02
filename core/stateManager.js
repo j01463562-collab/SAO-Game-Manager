@@ -5,7 +5,7 @@
 
 import { extension_settings, getContext } from "../../../../extensions.js";
 import { saveSettingsDebounced } from "../../../../../script.js";
-import { extensionName, CHARACTER_STATES } from "./constants.js";
+import { extensionName, CHARACTER_STATES, schemaVersion } from "./constants.js";
 import { CHARACTER_CONTAINERS, GM_SCHEMA, defaultEntry, genId } from "./schemas.js";
 import { resolveResourceMax } from "./resourceScaler.js";
 import { getTemplate, conformSheet, followsCard } from "./cardTemplates.js";
@@ -13,7 +13,9 @@ import { bondConfig, bondSheets, ensureBond, isPlayerSheet, setBondStatus, endBo
 import { PLAYER_OWNER, chronoConfig, setClock as chronoSetClock, advanceClock as chronoAdvance, setSchedule as chronoSetSchedule, addPlan as chronoAddPlan, updatePlan as chronoUpdatePlan, resolvePlan as chronoResolvePlan, parseTimeHM, repairDate, clockYear, pad2 } from "./chrono.js";
 import { logDebug } from "./debug.js";
 import { getManagerChatStore, saveManagerChatMetadata } from "./chatStorage.js";
+import { getStEventTypes } from "./stCompat.js";
 import { normalizeProgressionRecord } from "./progressionNormalization.js";
+import { migrateGameManagerData } from "./migrations.js";
 
 const _listeners = new Set();
 let _data = null; // in-memory, chat-scoped state
@@ -212,6 +214,7 @@ export const stateManager = {
 
     _normalize() {
         const d = this.getData();
+        migrateGameManagerData(d, { makeId: genId });
         if (!Array.isArray(d.characters)) d.characters = [];
         if (!Array.isArray(d.enemies)) d.enemies = [];
         if (!Array.isArray(d.enemyArchive)) d.enemyArchive = [];
@@ -220,6 +223,9 @@ export const stateManager = {
         if (!Array.isArray(d.custom)) d.custom = [];
         if (!Array.isArray(d.warnings)) d.warnings = [];
         if (!Array.isArray(d.threads)) d.threads = [];
+        if (!Array.isArray(d.quests)) d.quests = [];
+        if (!Array.isArray(d.relationships)) d.relationships = [];
+        if (!Array.isArray(d.eventJournal)) d.eventJournal = [];
         // Scenario brief shared by every generation (core/scenarioBrief.js).
         if (!d.scenario || typeof d.scenario !== "object") d.scenario = { text: "", inject: false };
         // Per-scenario progression config (EXP curve, skill points). Absent
@@ -278,7 +284,7 @@ export const stateManager = {
         const store = chatStore();
         if (store) {
             store.managerProfile = "sao";
-            store.schemaVersion = 1;
+            store.schemaVersion = schemaVersion;
             store.data = _data;
             store.updatedAt = Date.now();
             // First use SillyTavern's own debounced chat save to coalesce
@@ -300,7 +306,7 @@ export const stateManager = {
         const store = chatStore();
         if (store) {
             store.managerProfile = "sao";
-            store.schemaVersion = 1;
+            store.schemaVersion = schemaVersion;
             store.data = _data || {};
             store.lastSavedAt = Date.now();
             return saveManagerChatMetadata({ immediate: true });
@@ -325,8 +331,9 @@ export const stateManager = {
             });
         }
         const st = getContext();
-        if (st?.eventSource && st?.event_types?.GENERATION_ENDED) {
-            st.eventSource.on(st.event_types.GENERATION_ENDED, async () => {
+        const eventTypes = getStEventTypes(st);
+        if (st?.eventSource && eventTypes?.GENERATION_ENDED) {
+            st.eventSource.on(eventTypes.GENERATION_ENDED, async () => {
                 // Let the post-turn listener finish its final HUD reconciliation,
                 // then await SillyTavern's chat-metadata save request.
                 await new Promise(resolve => setTimeout(resolve, 150));
@@ -1440,5 +1447,135 @@ export const stateManager = {
         const d = this.getData();
         d.threads = d.threads.filter(t => t.id !== id);
         this.emitChange("clear_thread");
+    },
+
+    // ---------- SAO Living World Quests, Relationships, Journal & Roster helpers ----------
+    addQuest({ title, status = "accepted", requester = "", location = "", reward = "", notes = "", saoKind = "request" } = {}) {
+        const cleanTitle = String(title || "").trim();
+        if (!cleanTitle) return null;
+        const d = this.getData();
+        d.quests = Array.isArray(d.quests) ? d.quests : [];
+        const q = {
+            id: genId(),
+            title: cleanTitle,
+            status,
+            saoKind,
+            requester: String(requester || "").trim(),
+            location: String(location || "").trim(),
+            reward: String(reward || "").trim(),
+            notes: String(notes || "").trim(),
+            updatedAt: Date.now(),
+        };
+        d.quests.unshift(q);
+        this.emitChange("quest_added");
+        return q;
+    },
+
+    updateQuest(id, patch = {}) {
+        const d = this.getData();
+        const q = (d.quests || []).find(x => x.id === id);
+        if (!q) return null;
+        Object.assign(q, patch, { updatedAt: Date.now() });
+        this.emitChange("quest_updated");
+        return q;
+    },
+
+    removeQuest(id) {
+        const d = this.getData();
+        d.quests = (d.quests || []).filter(x => x.id !== id);
+        this.emitChange("quest_removed");
+    },
+
+    addRelationship({ name, role = "", stance = "Acquaintance", notes = "", weapon = "" } = {}) {
+        const cleanName = String(name || "").trim();
+        if (!cleanName) return null;
+        const d = this.getData();
+        d.relationships = Array.isArray(d.relationships) ? d.relationships : [];
+        const rel = {
+            id: genId(),
+            name: cleanName,
+            role: String(role || "").trim(),
+            weapon: String(weapon || "").trim(),
+            stance: String(stance || "Acquaintance").trim(),
+            notes: String(notes || "").trim(),
+            activePair: false,
+            lastDay: d.saoCampaign?.day?.day ?? null,
+            lastLocation: d.saoCampaign?.location?.raw || "",
+        };
+        d.relationships.unshift(rel);
+        this.emitChange("relationship_added");
+        return rel;
+    },
+
+    updateRelationship(id, patch = {}) {
+        const d = this.getData();
+        const rel = (d.relationships || []).find(x => x.id === id);
+        if (!rel) return null;
+        Object.assign(rel, patch);
+        this.emitChange("relationship_updated");
+        return rel;
+    },
+
+    removeRelationship(id) {
+        const d = this.getData();
+        d.relationships = (d.relationships || []).filter(x => x.id !== id);
+        this.emitChange("relationship_removed");
+    },
+
+    clearEventJournal() {
+        const d = this.getData();
+        d.eventJournal = [];
+        this.emitChange("journal_cleared");
+    },
+
+    toggleEquipItem(charId, itemId) {
+        const c = this.getSheet(charId);
+        if (!c) return null;
+        const item = (c.inventory || []).find(i => i.id === itemId);
+        if (!item) return null;
+        item.equipped = !item.equipped;
+        this.emitChange("inventory_updated");
+        return item;
+    },
+
+    benchCharacterToRoster(charId) {
+        const d = this.getData();
+        const idx = (d.characters || []).findIndex(c => c.id === charId);
+        if (idx === -1) return null;
+        const char = d.characters[idx];
+        if (char.saoPlayer) return null;
+        d.characters.splice(idx, 1);
+        d.roster = Array.isArray(d.roster) ? d.roster : [];
+        const entry = defaultEntry("roster", {
+            name: char.name,
+            note: char.traits?.find(t => /role/i.test(t.name))?.value || "",
+        });
+        entry.sheet = structuredClone(char);
+        d.roster.push(entry);
+        if (d.activeCharacterId === charId) d.activeCharacterId = d.characters[0]?.id ?? null;
+        this.emitChange("roster_benched");
+        return entry;
+    },
+
+    recallRosterToParty(rosterId) {
+        const d = this.getData();
+        const idx = (d.roster || []).findIndex(r => r.id === rosterId);
+        if (idx === -1) return null;
+        const entry = d.roster.splice(idx, 1)[0];
+        const sheet = entry.sheet ? structuredClone(entry.sheet) : { id: genId(), name: entry.name };
+        for (const key of CHARACTER_CONTAINERS) {
+            if (!Array.isArray(sheet[key])) sheet[key] = [];
+        }
+        d.characters.push(sheet);
+        this.emitChange("roster_recalled");
+        return sheet;
+    },
+
+    clearInactiveSaoEnemies() {
+        const d = this.getData();
+        const before = (d.enemies || []).length;
+        d.enemies = (d.enemies || []).filter(e => e.saoActive !== false);
+        if (d.enemies.length !== before) this.emitChange("enemies_cleared");
+        return before - d.enemies.length;
     },
 };

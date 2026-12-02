@@ -17,6 +17,7 @@
 //   round replays, never re-rolls); swiping back shows the cards again.
 
 import { getContext } from "../../../../extensions.js";
+import { getStEventTypes } from "../core/stCompat.js";
 import { saveChatConditional } from "../../../../../script.js";
 import { getMessageTimeStamp } from "../../../../RossAscends-mods.js";
 import { gmSettings, getQuickBattle, setQuickBattle, hasChat } from "../core/features.js";
@@ -104,11 +105,12 @@ async function postQuickReply(userMsgId) {
     const id = chat.length - 1;
     // Baselines for this reply: the round is already in the state, so a
     // narrated swipe starts from here and swiping back restores it.
+    const eventTypes = getStEventTypes(st);
     captureSnapshot(id);
     captureSwipeState(id, 0);
-    await st.eventSource.emit(st.event_types.MESSAGE_RECEIVED, id, "extension");
+    if (eventTypes?.MESSAGE_RECEIVED) await st.eventSource.emit(eventTypes.MESSAGE_RECEIVED, id, "extension");
     st.addOneMessage(message);
-    await st.eventSource.emit(st.event_types.CHARACTER_MESSAGE_RENDERED, id, "extension");
+    if (eventTypes?.CHARACTER_MESSAGE_RENDERED) await st.eventSource.emit(eventTypes.CHARACTER_MESSAGE_RENDERED, id, "extension");
     await saveChatConditional();
     logDebug(`quickBattle: round ${record.round} posted as message ${id}`);
 }
@@ -183,7 +185,8 @@ export function initQuickBattle() {
         if (!msg?.gm_quick && !mesEl.querySelector(".gm_quick_reply")) return;
         renderQuickReply(mesEl, msg);
     });
-    st.eventSource.on(st.event_types.CHAT_CHANGED, () => {
+    const eventTypes = getStEventTypes(st);
+    if (eventTypes?.CHAT_CHANGED) st.eventSource.on(eventTypes.CHAT_CHANGED, () => {
         _pending = null;
         renderButton();
     });

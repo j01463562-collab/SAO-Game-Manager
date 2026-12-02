@@ -18,6 +18,7 @@
 // and the pass re-attaches whatever is missing after every re-render.
 
 import { getContext } from "../../../../extensions.js";
+import { getStEventTypes } from "../core/stCompat.js";
 import { logDebug } from "../core/debug.js";
 
 const DEFAULT_TIMEOUT_MS = 20000; // generous: covers slow pre-turn pipelines
@@ -87,7 +88,7 @@ export function initAttachmentRestore() {
     try {
         const st = getContext();
         const on = st?.eventSource;
-        const types = st?.event_types;
+        const types = getStEventTypes(st);
         if (on && types) {
             for (const name of ["CHAT_CHANGED", "MESSAGE_UPDATED", "MESSAGE_EDITED", "MESSAGE_SWIPED", "SWIPED"]) {
                 const t = types[name];

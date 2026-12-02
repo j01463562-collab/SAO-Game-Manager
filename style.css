@@ -5438,3 +5438,158 @@ body > #gm_spawn_chip {
 #gm_sao_quick_battle:hover { color: #8feaff; }
 #gm_sao_quick_battle.gm_quick_on { color: #ffd75e; text-shadow: 0 0 10px rgba(255, 215, 94, .6); }
 .gm_sao_quick_reply { border-left: 3px solid #5eeaff; padding-left: 8px; }
+
+/* ---------- SAO Definitive Edition Views (Quests, Bonds, Inventory, History, System) ---------- */
+.gm_sao_clickable { cursor: pointer; transition: background 0.14s ease; padding: 3px 4px; border-radius: 4px; }
+.gm_sao_clickable:hover { background: rgba(94, 234, 255, 0.08); }
+
+.gm_sao_objective_banner,
+.gm_sao_pair_banner,
+.gm_sao_turn_banner {
+    padding: 8px 10px;
+    border-radius: 5px;
+    border: 1px solid rgba(94, 234, 255, 0.32);
+    border-left: 3px solid #5eeaff;
+    background: rgba(16, 24, 38, 0.72);
+    font-size: 12px;
+    line-height: 1.4;
+}
+.gm_sao_objective_text,
+.gm_sao_pair_names {
+    margin-top: 2px;
+    font: 600 13px/1.35 "Chakra Petch", system-ui, sans-serif;
+    color: #eef6ff;
+}
+
+.gm_sao_inline_form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    border: 1px solid rgba(162, 182, 214, 0.25);
+    border-radius: 6px;
+    background: rgba(14, 20, 31, 0.78);
+}
+.gm_sao_form_grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 6px;
+}
+.gm_sao_form_actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+}
+
+.gm_sao_filter_pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+.gm_sao_filter_pill {
+    padding: 3px 8px;
+    border-radius: 4px;
+    border: 1px solid rgba(162, 182, 214, 0.25);
+    background: rgba(255, 255, 255, 0.04);
+    color: #b7c8df;
+    font: 600 11px/1.3 "Chakra Petch", system-ui, sans-serif;
+    text-transform: capitalize;
+    cursor: pointer;
+}
+.gm_sao_filter_pill.active {
+    border-color: #5eeaff;
+    background: rgba(94, 234, 255, 0.16);
+    color: #e8faff;
+}
+
+.gm_sao_status_select {
+    padding: 2px 6px;
+    border-radius: 4px;
+    border: 1px solid rgba(162, 182, 214, 0.28);
+    background: rgba(10, 15, 24, 0.85);
+    color: #dce7f7;
+    font-size: 11px;
+}
+
+.gm_quest_status_complete { border-left: 3px solid #58d68d !important; opacity: 0.82; }
+.gm_quest_status_failed,
+.gm_quest_status_abandoned { border-left: 3px solid #ef4444 !important; opacity: 0.78; }
+.gm_quest_status_disputed { border-left: 3px solid #f59e0b !important; }
+.gm_quest_status_partial,
+.gm_quest_status_attempted { border-left: 3px solid #5aa9ff !important; }
+
+.gm_sao_rel_notes_row { margin-top: 6px; }
+.gm_sao_rel_note_input { width: 100%; font-size: 11.5px; }
+.gm_rel_pair_active { border-left: 3px solid #f59e0b !important; }
+
+.gm_sao_wallet_grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 8px;
+}
+.gm_sao_wallet_card {
+    padding: 8px 10px;
+    border: 1px solid rgba(162, 182, 214, 0.22);
+    border-radius: 5px;
+    background: rgba(15, 21, 32, 0.75);
+}
+.gm_sao_wallet_card.active {
+    border-color: rgba(255, 215, 94, 0.55);
+    background: rgba(34, 30, 18, 0.48);
+}
+.gm_sao_wallet_head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 11px;
+    color: #b4c4da;
+}
+.gm_sao_wallet_amount {
+    margin-top: 4px;
+    font: 700 15px/1.2 "Chakra Petch", system-ui, sans-serif;
+    color: #f3f7ff;
+    font-variant-numeric: tabular-nums;
+}
+.gm_sao_wallet_ctrl {
+    display: flex;
+    gap: 4px;
+    margin-top: 6px;
+}
+
+.gm_sao_hist_controls { display: flex; gap: 6px; }
+.gm_sao_hist_search { width: 100%; }
+.gm_sao_hist_summary { font-size: 12px; color: #e2ebf8; }
+
+.gm_sao_diag_grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+    gap: 8px;
+}
+.gm_sao_diag_card {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 8px 10px;
+    border-radius: 5px;
+    border: 1px solid rgba(162, 182, 214, 0.22);
+    background: rgba(14, 20, 31, 0.72);
+}
+.gm_sao_diag_val {
+    font: 600 12.5px/1.3 "Chakra Petch", system-ui, sans-serif;
+    color: #eef6ff;
+    font-variant-numeric: tabular-nums;
+}
+.gm_sao_audit_report {
+    margin-top: 8px;
+    padding: 8px 10px;
+    border-radius: 5px;
+    border: 1px solid rgba(162, 182, 214, 0.24);
+    background: rgba(10, 15, 23, 0.8);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.gm_sao_audit_ok { color: #58d68d; font-weight: 600; font-size: 12px; }
+.gm_sao_audit_warn { color: #fbbf24; font-weight: 600; font-size: 12px; }
+

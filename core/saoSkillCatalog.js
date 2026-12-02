@@ -479,16 +479,22 @@ export const SAO_NODES = [
 ];
 
 const NODE_BY_ID = new Map(SAO_NODES.map(n => [n.id, n]));
+const NODE_BY_NAME = new Map(SAO_NODES.map(n => [n.name.toLowerCase(), n]));
 
 export function getSaoNode(id) {
     return NODE_BY_ID.get(String(id || "").toUpperCase()) || null;
+}
+
+export function findSaoNodeByName(name) {
+    const key = String(name || "").trim().toLowerCase();
+    return key ? (NODE_BY_NAME.get(key) || null) : null;
 }
 
 export function getSaoBranch(branchId) {
     return SAO_BRANCHES.find(b => b.id === branchId) || SAO_BRANCHES[0];
 }
 
-// Required rank on each prerequisite node (`reqRank`: T2/T3 = 2, T4 = 3 in v7.3).
+// Required rank on each prerequisite node (`reqRank`: T2/T3 = 2, T4 = 3 in v7.3/v8.2).
 export function requiredPrereqRank(node) {
     if (Number.isFinite(Number(node?.reqRank)) && Number(node.reqRank) > 0) {
         return Math.trunc(Number(node.reqRank));
@@ -550,16 +556,18 @@ export function getNodeRankState(node, allNodes, skillPoints = 0) {
     return skillPoints >= cost ? "available" : "locked";
 }
 
-// SAO Living World v7.3 formulas:
-// max HP = 100 + 20*(Lv - 1), max MP = 10 + 2*(Lv - 1), XP to next = 100 + 50*(Lv - 1)
+// SAO Living World v7.3 / v8.2 formulas:
+// max HP = 100 + 20*(Lv - 1), max MP = 10 + 2*(Lv - 1) (+ 10 * Mana Well rank), XP to next = 100 + 50*(Lv - 1)
 export function saoMaxHpForLevel(level) {
     const lv = Math.max(1, Math.trunc(Number(level) || 1));
     return 100 + 20 * (lv - 1);
 }
 
-export function saoMaxMpForLevel(level) {
+export function saoMaxMpForLevel(level, skillTree = null) {
     const lv = Math.max(1, Math.trunc(Number(level) || 1));
-    return 10 + 2 * (lv - 1);
+    const manaWell = skillTree?.nodes?.find(n => n.id === "M11");
+    const bonus = manaWell ? Math.max(0, Math.trunc(Number(manaWell.rank) || 0)) * 10 : 0;
+    return 10 + 2 * (lv - 1) + bonus;
 }
 
 export function saoXpToNext(level) {
@@ -567,14 +575,48 @@ export function saoXpToNext(level) {
     return 100 + 50 * (lv - 1);
 }
 
+export function syncPassivesFromTree(sheet, skillTree, makeId = () => `pas_${Math.random().toString(36).slice(2, 9)}`) {
+    if (!sheet || !Array.isArray(skillTree?.nodes)) return false;
+    sheet.passives = Array.isArray(sheet.passives) ? sheet.passives : [];
+    let changed = false;
+    for (const n of skillTree.nodes) {
+        if (n.type !== "passive") continue;
+        const rank = Math.max(0, Math.trunc(Number(n.rank) || 0));
+        const idx = sheet.passives.findIndex(p => p?.saoNodeId === n.id || String(p?.name || "").toLowerCase() === n.name.toLowerCase());
+        if (rank > 0) {
+            const desc = `Rank ${rank}/${n.maxRank} — ${n.description}`;
+            if (idx === -1) {
+                sheet.passives.push({ id: makeId(), name: n.name, description: desc, saoNodeId: n.id, saoRank: rank });
+                changed = true;
+            } else if (sheet.passives[idx].saoRank !== rank || sheet.passives[idx].description !== desc) {
+                sheet.passives[idx].saoNodeId = n.id;
+                sheet.passives[idx].saoRank = rank;
+                sheet.passives[idx].description = desc;
+                changed = true;
+            }
+        } else if (idx !== -1 && sheet.passives[idx].saoNodeId === n.id) {
+            sheet.passives.splice(idx, 1);
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 // Builds a fresh SAO Aincrad skill tree object for a character.
 // `starterUnlocked` accepts node IDs (multiple occurrences increment rank up to maxRank).
 export function buildSaoTree(starterUnlocked = []) {
     const rankCounts = new Map();
-    for (const rawId of starterUnlocked) {
-        const id = String(rawId || "").toUpperCase();
-        if (!id) continue;
-        rankCounts.set(id, (rankCounts.get(id) || 0) + 1);
+    for (const item of starterUnlocked) {
+        if (item && typeof item === "object") {
+            const id = String(item.id || "").toUpperCase();
+            if (!id) continue;
+            const r = item.rank != null ? Math.max(0, Math.trunc(Number(item.rank) || 0)) : (item.unlocked ? 1 : 0);
+            rankCounts.set(id, Math.max(rankCounts.get(id) || 0, r));
+        } else {
+            const id = String(item || "").toUpperCase();
+            if (!id) continue;
+            rankCounts.set(id, (rankCounts.get(id) || 0) + 1);
+        }
     }
 
     const nodes = SAO_NODES.map(n => {

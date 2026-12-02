@@ -17,6 +17,7 @@ import { hotbar } from "./ui/hotbar.js";
 import { settingsUI } from "./ui/settingsUI.js";
 import { notifications } from "./ui/notifications.js";
 import { initSaoChatHook } from "./ui/saoChatHook.js";
+import { autoSelectSaoModeForActiveCard } from "./core/features.js";
 // Injection
 import { initMacros } from "./inject/macro.js";
 import { initPreTurn } from "./inject/preTurn.js";
@@ -50,6 +51,11 @@ jQuery(async () => {
         $("#extensions_settings").append(tempDiv.find("#gm_settings_block"));
 
         await loadSettings();
+        // loadSettings() initializes the per-chat state store. Detect the
+        // active SAO card immediately so the very first user turn uses the
+        // SAO v8.2 mode rather than waiting for a post-turn callback.
+        const saoModeApplied = autoSelectSaoModeForActiveCard();
+        if (saoModeApplied) logDebug("SAO Living World adapter selected on startup.");
         stateManager.initPersistenceHooks();
         initSettingsListeners();
         settingsUI.init();

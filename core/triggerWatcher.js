@@ -31,9 +31,10 @@
 
 import { extension_settings, getContext } from "../../../../extensions.js";
 import { extensionName } from "./constants.js";
-import { gmSettings } from "./features.js";
+import { gmSettings, isSaoChatMode } from "./features.js";
 import { logDebug, gmNotify } from "./debug.js";
 import { stateManager } from "./stateManager.js";
+import { saoRuntimeMetrics } from "./adapters/sao82/index.js";
 import { rollDice, requeueRollResult } from "./diceRoller.js";
 import { runCombatTurn, requeueCombatRound } from "./combatEngine.js";
 import { runContestTurn, replayContestRound, contestRuleset, activeContestKind, endContest } from "./contest/contest.js";
@@ -287,6 +288,16 @@ export async function handlePreTurn(type = "normal") {
         }
     }
     console.info(`[GM DIAG] handlePreTurn: type=${type} lastMsg.is_user=${!!playerMsg?.is_user} actionLength=${action.length} snapshotId=${snapshotId} targetMsgId=${targetMsgId} action="${action.slice(0, 80)}"`);
+
+    // SAO Living World v8.2 fast path: the v8.2 card resolves its own world state,
+    // cooldowns, and combat directly using injected <sao_campaign_state> / <sao_turn_state>.
+    // Running the generic pre-pass LLM router or generic cooldown ticker here would
+    // waste an extra API call per turn and double-tick SAO cooldowns.
+    if (isSaoChatMode()) {
+        saoRuntimeMetrics.llmCallsSkipped += 1;
+        logDebug("handlePreTurn: SAO Living World fast-path active (0 pre-pass LLM calls).");
+        return;
+    }
 
     // Skill cooldowns tick once per fresh player message (never on swipes —
     // the swipe branch above already rolled the state back to the pre-message

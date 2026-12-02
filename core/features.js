@@ -15,6 +15,7 @@
 import { extension_settings, getContext } from "../../../../extensions.js";
 import { extensionName } from "./constants.js";
 import { getManagerChatStore, saveManagerChatMetadata } from "./chatStorage.js";
+import { detectActiveWorldAdapter } from "./adapters/worldRegistry.js";
 
 // Gameplay flags a chat may override (key -> label for the window's Chat Mode dialog).
 export const FEATURE_LABELS = {
@@ -181,25 +182,22 @@ export function hasChat() {
 }
 
 // Automatically choose the SAO-specific feature preset for the SAO Living
-// World card. This is deliberately non-destructive: an explicit per-chat mode
-// selected by the user always wins, and ordinary characters are untouched.
+// World card (v8.2.0 and v7.3). An explicit per-chat mode selected by the user
+// always wins, and ordinary characters remain untouched.
 export function autoSelectSaoModeForActiveCard() {
     const st = getContext();
     if (!st?.getCurrentChatId?.()) return false;
     const card = st.characters?.[st.characterId];
     if (!card) return false;
 
-    const name = String(card.name || "").toLowerCase();
-    const markerText = [card.description, card.personality, card.post_history_instructions, card.creator_notes]
-        .filter(Boolean).join("\n");
-    const isSaoLivingWorld = (name.includes("sword art online") && name.includes("living world"))
-        || /GAME MANAGER HUD COMPATIBILITY|SAO LIVING WORLD V7\.3/i.test(markerText);
-    if (!isSaoLivingWorld || getChatMode()) return false;
+    const detected = detectActiveWorldAdapter(card);
+    if (!detected || getChatMode()) return false;
 
-    const changed = setChatMode("sao_living_world");
-    // The per-chat preset handles enemy sheets, progression and the SAO
-    // skill tree while disabling Game Manager's competing combat/clock.
-    return changed;
+    return setChatMode(detected.chatModeId || "sao_living_world");
+}
+
+export function isSaoChatMode() {
+    return getEffectiveMode() === "sao_living_world";
 }
 
 // Explicit chat mode (null = follows the global default).

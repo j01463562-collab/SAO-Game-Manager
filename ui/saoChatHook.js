@@ -1,13 +1,14 @@
-// Chat DOM hook for SAO Living World v7.3:
+// Chat DOM hook for SAO Living World v8.2.0:
 // Detects plain-text `🌳 SKILL TREE ...` blocks (including Regex-16 `<div data-hms="p">`
 // wrappers in SillyTavern) inside rendered chat messages and collapses/replaces
 // them visually with a crisp Cardinal Skill Matrix launcher card without
 // mutating `st.chat[i].mes` prompt history.
 
 import { getContext } from "../../../../extensions.js";
+import { getStEventTypes } from "../core/stCompat.js";
 import { gmSettings } from "../core/features.js";
 import { stateManager } from "../core/stateManager.js";
-import { parseSaoV73Message } from "../core/saoV73Parser.js";
+import { parseSao82Message } from "../core/adapters/sao82/sao82HudParser.js";
 import { skillTreeView } from "./skillTree.js";
 
 const TREE_HEAD_RE = /🌳\s*SKILL TREE\b/i;
@@ -85,7 +86,7 @@ function decorateMessageText(mesTextEl) {
     const fullText = mesTextEl.textContent || "";
     if (!TREE_HEAD_RE.test(fullText)) return;
 
-    const parsed = parseSaoV73Message(fullText);
+    const parsed = parseSao82Message(fullText);
 
     // Case 1: SillyTavern regex wrapped the block inside `<div data-hms="p">`
     const regexWrapper = [...mesTextEl.querySelectorAll('[data-hms="p"]')].find(el =>
@@ -154,7 +155,7 @@ function scheduleScan() {
 export function initSaoChatHook() {
     const st = getContext();
     const ev = st?.eventSource;
-    const et = st?.event_types;
+    const et = getStEventTypes(st);
 
     if (ev && et) {
         for (const name of [

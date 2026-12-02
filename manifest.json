@@ -1,12 +1,12 @@
 {
-    "display_name": "SAO Game Manager",
+    "display_name": "SAO Game Manager — Definitive Edition",
     "loading_order": 10,
     "requires": [],
     "optional": [],
     "js": "index.js",
     "css": "style.css",
     "generate_interceptor": "gmInterceptor",
-    "author": "closuretxt; j01463562-collab (SAO integration fork); 1.77 SAO Quick Battle build",
-    "version": "1.77.0",
+    "author": "closuretxt; j01463562-collab (SAO Definitive Edition)",
+    "version": "2.1.0",
     "homePage": "https://github.com/j01463562-collab/SAO-Game-Manager"
 }

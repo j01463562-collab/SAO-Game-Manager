@@ -1,17 +1,18 @@
 // Post-turn wiring: account the narrative exchange first, then reconcile the
-// final SAO v7.3 HUD as the authoritative displayed state. The initial
+// final SAO v8.2 HUD as the authoritative displayed state. The initial
 // snapshot is taken BEFORE either pass so swipes/deletion restore the true
 // pre-message baseline.
 
 import { extension_settings, getContext } from "../../../../extensions.js";
 import { extensionName } from "../core/constants.js";
+import { getStEventTypes } from "../core/stCompat.js";
 import { gmNotify, logDebug } from "../core/debug.js";
 import { runAgentPass } from "../core/agentRunner.js";
-import { captureSnapshot, captureSwipeState, restoreSnapshot, restoreSwipeState } from "../core/snapshots.js";
-import { parseSaoV73Message, syncStateFromV73 } from "../core/saoV73Parser.js";
+import { captureSnapshot, captureSwipeState, restoreSnapshot } from "../core/snapshots.js";
+import { parseSao82WithMetrics, syncStateFromSao82, saoRuntimeMetrics } from "../core/adapters/sao82/index.js";
 import { stateManager, playerLabel } from "../core/stateManager.js";
 import { genId } from "../core/schemas.js";
-import { autoSelectSaoModeForActiveCard } from "../core/features.js";
+import { autoSelectSaoModeForActiveCard, isSaoChatMode } from "../core/features.js";
 import { markSaoNarrationDone, saoPendingNarration } from "./saoQuickBattle.js";
 
 // Marks the pending SAO quick battle events narrated when the generation that
@@ -48,30 +49,41 @@ function resolveMessageIndex(eventValue, chat) {
     return Math.max(0, (chat?.length || 1) - 1);
 }
 
-function reconcileHudMessage(message, messageId, { snapshot = false, notify = true } = {}) {
-    if (!message || message.is_user) return { detected: false, changed: false, updates: [] };
-    const parsed = parseSaoV73Message(message.mes);
-    if (!parsed.detected) return { detected: false, changed: false, updates: [] };
+function currentChatKey(st) {
+    return String(st?.getCurrentChatId?.() || st?.chatId || "default");
+}
+
+function reconcileHudMessage(message, messageId, { snapshot = false, notify = true, skipEvents = false } = {}) {
+    if (!message || message.is_user) return { detected: false, changed: false, eventsAdded: [] };
+    const st = getContext();
+    const parsed = parseSao82WithMetrics(message.mes);
+    if (!parsed.detected) return { detected: false, changed: false, eventsAdded: [] };
     if (snapshot) captureSnapshot(messageId);
-    const result = syncStateFromV73(stateManager.getData(), parsed, {
+    const swipeId = Number.isFinite(Number(message.swipe_id)) ? Number(message.swipe_id) : 0;
+    const result = syncStateFromSao82(stateManager.getData(), parsed, {
         makeId: genId,
         playerName: playerLabel(),
+        chatId: currentChatKey(st),
+        mesId: messageId,
+        swipeId,
+        skipEvents,
     });
     if (result.changed) {
-        stateManager.emitChange("sao_v73_sync");
-        if (notify) gmNotify(`SAO Sync: ${result.updates.slice(0, 3).join(" · ")}`, "info");
-        logDebug("postTurn: synchronized SAO v7.3 state", result.updates);
+        stateManager.emitChange("sao_v82_sync");
+        const noteSummary = result.eventsAdded?.length
+            ? result.eventsAdded.slice(0, 2).map(e => e.summary).join(" · ")
+            : `${parsed.kind || "HUD"} synchronized (${result.syncMs}ms)`;
+        if (notify) gmNotify(`SAO Sync: ${noteSummary}`, "info");
+        logDebug("postTurn: synchronized SAO v8.2 state", result);
     }
-    const swipeId = Number(message.swipe_id);
-    if (Number.isFinite(swipeId)) captureSwipeState(messageId, swipeId);
+    captureSwipeState(messageId, swipeId);
     stateManager.flush();
     return { detected: true, ...result, parsed };
 }
 
 // Existing chats are hydrated from their latest committed HUDs when first
-// opened. This avoids requiring the user to replay an earlier battle just to
-// seed the extension's sheets. Only the latest WORLD, COMBAT and SKILL TREE
-// blocks are replayed, oldest-to-newest; no generic LLM pass is run here.
+// opened. Only the latest WORLD, COMBAT, SKILL TREE, and CAMPAIGN SAVE
+// blocks are replayed, oldest-to-newest; zero LLM calls run here.
 export function syncRecentSaoHistory({ force = false, notify = true } = {}) {
     try {
         const st = getContext();
@@ -84,22 +96,23 @@ export function syncRecentSaoHistory({ force = false, notify = true } = {}) {
         const hasPlayerSheet = !!identityName && !isLegacyPlayerAlias
             ? (data.characters || []).some(char => String(char.name || "").toLowerCase() === identityName.toLowerCase())
             : (data.characters || []).some(char => String(char.name || "").toLowerCase() === personaName.toLowerCase());
-        const hasCommittedHud = !!(campaign?.dayLine || campaign?.combat?.party?.length);
+        const hasCommittedHud = !!(campaign?.day?.raw || campaign?.dayLine || campaign?.combat?.party?.length);
         if (!force && campaign && hasPlayerSheet && hasCommittedHud) {
             return { changed: false, count: 0, alreadyHydrated: true };
         }
         const chat = Array.isArray(st?.chat) ? st.chat : [];
         if (!chat.length) return { changed: false, count: 0 };
 
-        const latest = { world: null, combat: null, tree: null };
+        const latest = { world: null, combat: null, tree: null, save: null };
         const floor = Math.max(0, chat.length - 1600);
         for (let i = chat.length - 1; i >= floor; i--) {
             const message = chat[i];
             if (!message || message.is_user) continue;
-            const parsed = parseSaoV73Message(message.mes);
+            const parsed = parseSao82WithMetrics(message.mes);
             if (parsed.world && !latest.world) latest.world = { index: i, message, parsed };
             if (parsed.combat && !latest.combat) latest.combat = { index: i, message, parsed };
             if (parsed.tree && !latest.tree) latest.tree = { index: i, message, parsed };
+            if (parsed.campaignSave && !latest.save) latest.save = { index: i, message, parsed };
             if (latest.world && latest.combat && latest.tree) break;
         }
 
@@ -108,18 +121,26 @@ export function syncRecentSaoHistory({ force = false, notify = true } = {}) {
             logDebug("SAO history sync: no recognized WORLD STATE / COMBAT / SKILL TREE HUD found in recent chat.");
             return { changed: false, count: 0 };
         }
-        const updates = [];
+        let anyChanged = false;
+        const chatId = currentChatKey(st);
         for (const entry of selected) {
-            const result = syncStateFromV73(data, entry.parsed, { makeId: genId, playerName: playerLabel() });
-            if (result.changed) updates.push(...result.updates);
+            const swipeId = Number.isFinite(Number(entry.message?.swipe_id)) ? Number(entry.message.swipe_id) : 0;
+            const result = syncStateFromSao82(data, entry.parsed, {
+                makeId: genId,
+                playerName: playerLabel(),
+                chatId,
+                mesId: entry.index,
+                swipeId,
+            });
+            if (result.changed) anyChanged = true;
         }
-        if (updates.length) {
-            stateManager.emitChange("sao_v73_history_hydrate");
+        if (anyChanged) {
+            stateManager.emitChange("sao_v82_history_hydrate");
             stateManager.flush();
-            logDebug("SAO history sync: hydrated latest HUDs", updates);
-            if (notify) gmNotify(`SAO history imported: ${[...new Set(updates)].slice(0, 4).join(" · ")}`, "success");
+            logDebug("SAO history sync: hydrated latest HUDs");
+            if (notify) gmNotify(`SAO v8.2 state hydrated from ${selected.length} HUD block(s).`, "success");
         }
-        return { changed: updates.length > 0, count: selected.length, updates };
+        return { changed: anyChanged, count: selected.length };
     } catch (e) {
         console.error("[Game Manager] SAO chat-history sync failed:", e);
         return { changed: false, count: 0, error: e?.message || String(e) };
@@ -168,10 +189,16 @@ function shouldRunPostPass(chat, msg, messageId, parsed) {
         logDebug("postTurn: OOC exchange — no campaign state changes");
         return false;
     }
-    // Once an SAO campaign exists, gameplay turns must carry its machine HUD.
-    // Save/Report/catalog/OOC responses intentionally have no HUD and must
-    // not be interpreted as new world events by the generic post-pass.
-    if (stateManager.getData().saoCampaign && !parsed?.detected) {
+    // In SAO Living World v8.2 mode, deterministic HUD parsing handles all state
+    // synchronization cleanly in <2ms with 0 extra LLM calls unless the user
+    // explicitly turns on supplementary LLM post-pass tracking.
+    if (isSaoChatMode() && !extension_settings[extensionName]?.sao_llm_postpass) {
+        saoRuntimeMetrics.llmCallsSkipped += 1;
+        logDebug("postTurn: SAO Living World deterministic HUD sync handles turn — supplementary LLM post-pass skipped");
+        return false;
+    }
+    if ((stateManager.getData().saoCampaign?.active || isSaoChatMode()) && !parsed?.detected) {
+        saoRuntimeMetrics.llmCallsSkipped += 1;
         logDebug("postTurn: SAO reference/non-gameplay reply without HUD — tracker skipped");
         return false;
     }
@@ -183,40 +210,40 @@ function shouldRunPostPass(chat, msg, messageId, parsed) {
 }
 
 // Manual run: re-run on the last AI message from its pre-message baseline,
-// then let the v7.3 HUD reconcile absolute values after the tracker commits.
+// then synchronize the SAO v8.2 HUD.
 export async function manualRun() {
     const st = getContext();
-    if (!updatesEnabled()) {
-        logDebug("manual run skipped — agentic updates disabled");
-        return 0;
-    }
     const mesId = st.chat.length - 1;
     const msg = st.chat[mesId];
     if (!msg || msg.is_user) {
         logDebug("manual run skipped — no AI message found");
         return 0;
     }
-    const parsed = parseSaoV73Message(msg.mes);
+    const parsed = parseSao82WithMetrics(msg.mes);
+    if (parsed.detected) {
+        reconcileHudMessage(msg, mesId, { snapshot: true, notify: true });
+    }
     if (!shouldRunPostPass(st.chat, msg, mesId, parsed)) {
-        logDebug("manual run skipped — OOC, non-gameplay, or updates disabled");
-        return 0;
+        return parsed.detected ? 1 : 0;
     }
     restoreSnapshot(mesId);
+    saoRuntimeMetrics.llmCallsMade += 1;
     const applied = await runAgentPass("manual", mesId);
     if (parsed.detected) {
-        captureSnapshot(mesId);
-        const result = syncStateFromV73(stateManager.getData(), parsed, { makeId: genId, playerName: playerLabel() });
-        if (result.changed) stateManager.emitChange("sao_v73_sync");
-        const swipeId = Number(msg.swipe_id);
-        if (Number.isFinite(swipeId)) captureSwipeState(mesId, swipeId);
+        reconcileHudMessage(msg, mesId, { snapshot: true, notify: false });
     }
     return applied;
 }
 
 export function initPostTurn() {
     const st = getContext();
+    const eventTypes = getStEventTypes(st);
+    if (!st?.eventSource || !eventTypes) {
+        console.error("[Game Manager] SillyTavern event API unavailable; post-turn hooks not registered.");
+        return;
+    }
 
-    st.eventSource.on(st.event_types.MESSAGE_RECEIVED, async (mesId) => {
+    st.eventSource.on(eventTypes.MESSAGE_RECEIVED, async (mesId) => {
         try {
             const settings = extension_settings[extensionName];
             if (!settings?.enabled) return;
@@ -230,10 +257,7 @@ export function initPostTurn() {
             // SAO quick battle replies likewise carry no narration duty.
             if (msg.gm_sao_quick && Number(msg.swipe_id ?? 0) === Number(msg.gm_sao_quick.swipe ?? 0)) return;
 
-            // SAO Quick Battle delayed narration (Part VI): when the pending
-            // journal was injected into THIS generation (the block was queued
-            // and drained for it), the model just narrated the history — mark
-            // those events narrated exactly once, after the reply lands.
+            // SAO Quick Battle delayed narration (Part VI)
             const narratedIds = markSaoNarratedFromQueue();
             if (narratedIds.length) {
                 gmNotify(`Quick battle history narrated (${narratedIds.length} encounter${narratedIds.length === 1 ? "" : "s"}).`, "success");
@@ -241,25 +265,20 @@ export function initPostTurn() {
                 stateManager.emitChange("sao_quick_narrated");
             }
 
-            const parsed = parseSaoV73Message(msg.mes);
+            const parsed = parseSao82WithMetrics(msg.mes);
             if (parsed.detected) captureSnapshot(id);
 
-            // First account narrative changes against the pre-message state.
-            // This keeps the post-pass from mistaking final HUD readouts for
-            // new costs/damage and avoids double-paying skill uses.
+            // Run supplementary post-pass LLM ONLY when enabled & needed (never on standard SAO v8.2 turns)
             if (shouldRunPostPass(st.chat, msg, id, parsed)) {
-                // The LLM post-pass is supplementary. A failed Agentic model
-                // call must never prevent deterministic HUD reconciliation.
                 try {
+                    saoRuntimeMetrics.llmCallsMade += 1;
                     await runAgentPass("post_pass", id);
                 } catch (e) {
-                    console.error("[Game Manager] SAO post-pass failed; continuing with HUD sync:", e);
+                    console.error("[Game Manager] post-pass failed; continuing with deterministic HUD sync:", e);
                 }
             }
 
-            // The SAO HUD is the deterministic mechanical snapshot. It must
-            // synchronize even when the optional LLM post-pass is disabled or
-            // unavailable.
+            // Deterministic SAO HUD sync (sub-millisecond, zero LLM calls)
             if (parsed.detected) reconcileHudMessage(msg, id, { notify: true });
             else if (/^\s*(?:###\s*⚔\s*COMBAT|###\s*WORLD STATE|Foes:|Campaign Objective:|Identity:)/im.test(String(msg.mes || ""))) {
                 logDebug("postTurn: SAO-like HUD found but header was not recognized; inspect the card's HUD format.");
@@ -274,8 +293,8 @@ export function initPostTurn() {
 
     // On chat switches, stateManager's CHAT_CHANGED listener loads the chat
     // metadata first; defer hydration briefly so this listener sees that state.
-    if (st.event_types.CHAT_CHANGED) {
-        st.eventSource.on(st.event_types.CHAT_CHANGED, () => scheduleSaoHistorySync());
+    if (eventTypes.CHAT_CHANGED) {
+        st.eventSource.on(eventTypes.CHAT_CHANGED, () => scheduleSaoHistorySync());
     }
 
     // If the extension is re-enabled while a campaign is already open, import
@@ -283,7 +302,7 @@ export function initPostTurn() {
     scheduleSaoHistorySync();
 
     // SWIPED — the tracked state follows the selected swipe version.
-    st.eventSource.on(st.event_types.SWIPED, async (mesId) => {
+    st.eventSource.on(eventTypes.SWIPED, async (mesId) => {
         try {
             const id = Number.isFinite(mesId) ? mesId : st.chat.length - 1;
             const msg = st.chat?.[id];

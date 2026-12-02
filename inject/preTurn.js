@@ -8,9 +8,10 @@
 //
 //   player sends action / swipes
 //     └─ GENERATION_AFTER_COMMANDS (awaited)
-//          ├─ pre-pass router LLM judges the action (core/prePass.js)
-//          └─ specialists execute the plan (core/triggerWatcher.js)
-//     └─ prompt assembly — {{gamemaster-*}} macros substitute the buffers
+//          ├─ state/pre-turn handling (core/triggerWatcher.js)
+//          ├─ SAO history handoff (when applicable)
+//          └─ native SillyTavern prompt slots are refreshed
+//     └─ prompt assembly — native slots (or legacy macros) provide current state
 //     └─ story generation — sees fresh, relevant state only
 //
 // Snapshots: the pre-change state of each tracked generation is snapshotted
@@ -19,6 +20,7 @@
 
 import { extension_settings, getContext } from "../../../../extensions.js";
 import { extensionName } from "../core/constants.js";
+import { getStEventTypes } from "../core/stCompat.js";
 import { logDebug, gmNotify } from "../core/debug.js";
 import { stateManager } from "../core/stateManager.js";
 import { skillTree } from "../core/skillTree.js";
@@ -26,14 +28,23 @@ import { restoreLastDeleted, noteChat } from "../core/snapshots.js";
 import { handlePreTurn, setPendingAction } from "../core/triggerWatcher.js";
 import { markSaoQuickAction, handleSaoQuickPreTurn, queueSaoHistoryForNarration } from "./saoQuickBattle.js";
 import { clearHigh, clearLow } from "../core/injection.js";
+import { autoSelectSaoModeForActiveCard } from "../core/features.js";
+import { clearNativePromptInjection, syncNativePromptInjection } from "./nativePromptInjection.js";
 
 export function initPreTurn() {
     const st = getContext();
+    const eventTypes = getStEventTypes(st);
+    if (!st?.eventSource || !eventTypes) {
+        console.error("[Game Manager] SillyTavern event API unavailable; pre-turn hooks not registered.");
+        return;
+    }
 
     // CHAT_CHANGED — every chat owns its own game state.
-    st.eventSource.on(st.event_types.CHAT_CHANGED, async () => {
+    st.eventSource.on(eventTypes.CHAT_CHANGED, async () => {
         try {
             stateManager.loadForChat();
+            clearNativePromptInjection(st); // no prompt from the previous chat may leak
+            autoSelectSaoModeForActiveCard();
             clearHigh(); // pending one-shot results never cross chats
             clearLow();
         } catch (e) {
@@ -43,7 +54,7 @@ export function initPreTurn() {
 
     // MESSAGE_SENT — capture the player's action the moment it is created,
     // and process inline SAO skill-point spend commands ('spend 1 SP on [S11]').
-    st.eventSource.on(st.event_types.MESSAGE_SENT, (mesId) => {
+    st.eventSource.on(eventTypes.MESSAGE_SENT, (mesId) => {
         try {
             const msg = st.chat?.[mesId];
             if (msg?.is_user) {
@@ -67,10 +78,9 @@ export function initPreTurn() {
         }
     });
 
-    // Pre-turn: EVERYTHING (dice, transactions, agentic pass) runs inside this
-    // awaited handler — before prompt assembly — so its results are injected
-    // into the SAME turn via the {{gamemaster-*}} macros.
-    st.eventSource.on(st.event_types.GENERATION_AFTER_COMMANDS, async (type, _opts, dryRun) => {
+    // Pre-turn processing runs inside this awaited handler — before prompt
+    // assembly — so state and journal context enter the SAME generation.
+    st.eventSource.on(eventTypes.GENERATION_AFTER_COMMANDS, async (type, _opts, dryRun) => {
         try {
             console.info(`[GM DIAG] GENERATION_AFTER_COMMANDS fired: type=${type} dryRun=${!!dryRun}`);
             if (dryRun) return;
@@ -87,10 +97,17 @@ export function initPreTurn() {
             // A fresh action in SAO mode with the bolt OFF instead queues
             // any pending quick battle history for THIS generation (the
             // journal narrates alongside the player's new message).
-            if (await handleSaoQuickPreTurn()) {
-                // round resolved — nothing more to inject this turn
-            } else if (String(type) === "normal") {
-                queueSaoHistoryForNarration();
+            const saoQuickHandled = await handleSaoQuickPreTurn();
+            if (saoQuickHandled) {
+                // A local SAO quick action is already committed; it does not
+                // generate a narrative prompt in this turn.
+                clearNativePromptInjection(st);
+            } else {
+                if (String(type) === "normal") queueSaoHistoryForNarration();
+                // Fully native SAO context injection: setExtensionPrompt is
+                // called before SillyTavern assembles the current prompt.
+                // Legacy macros remain available as a configurable fallback.
+                syncNativePromptInjection(st);
             }
         } catch (e) {
             console.error("[Game Manager] pre-turn failed:", e);
@@ -100,8 +117,8 @@ export function initPreTurn() {
     // The delete rollback compares the chat before and after (core/snapshots.js
     // #noteChat): remember it after every event that adds or changes messages.
     for (const name of ["CHAT_CHANGED", "MESSAGE_SENT", "MESSAGE_RECEIVED", "USER_MESSAGE_RENDERED", "CHARACTER_MESSAGE_RENDERED", "MESSAGE_SWIPED", "MESSAGE_SWIPE_DELETED", "GENERATION_ENDED", "MORE_MESSAGES_LOADED"]) {
-        if (!st.event_types[name]) continue;
-        st.eventSource.on(st.event_types[name], () => {
+        if (!eventTypes[name]) continue;
+        st.eventSource.on(eventTypes[name], () => {
             try {
                 noteChat();
             } catch (e) {
@@ -112,7 +129,7 @@ export function initPreTurn() {
 
     // MESSAGE_DELETED — roll the state back to before the deleted messages'
     // changes and drop their snapshots.
-    st.eventSource.on(st.event_types.MESSAGE_DELETED, async () => {
+    st.eventSource.on(eventTypes.MESSAGE_DELETED, async () => {
         try {
             if (restoreLastDeleted()) {
                 logDebug("MESSAGE_DELETED: state rolled back to pre-message baseline");

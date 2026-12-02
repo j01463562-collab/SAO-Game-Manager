@@ -119,6 +119,10 @@
                             <input id="gm_setting_auto_update" type="checkbox" />
                             <span>Agentic updates</span>
                         </label>
+                        <label class="checkbox_label" for="gm_setting_sao_llm_postpass" title="Optional supplementary LLM post-pass in SAO mode. Off by default because the v8.2 HUD parser syncs all state deterministically with zero extra API calls.">
+                            <input id="gm_setting_sao_llm_postpass" type="checkbox" />
+                            <span>SAO supplementary post-pass</span>
+                        </label>
                     </div>
                     <div class="gm_field gm_field_inline gm_player_row">
                         <label for="gm_setting_player_label" title="Player name — the name used for YOUR lines in the game engines' prompts (dice rolls, combat, state tracker...). Leave empty to use your current SillyTavern persona name.">Player name</label>

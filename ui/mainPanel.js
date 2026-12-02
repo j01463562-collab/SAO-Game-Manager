@@ -13,7 +13,7 @@ import { stateManager } from "../core/stateManager.js";
 import { roundCardsEl } from "./roundCard.js";
 import { progression } from "../core/progression.js";
 import { CHARACTER_CONTAINERS } from "../core/schemas.js";
-import { gmSettings, tabEnabled } from "../core/features.js";
+import { gmSettings, tabEnabled, isSaoChatMode } from "../core/features.js";
 import { openChatModeDialog } from "./chatModeDialog.js";
 import { openCardTemplateDialog } from "./cardTemplateDialog.js";
 import { hasTemplate } from "../core/cardTemplates.js";
@@ -40,16 +40,28 @@ import { renderTimeTab } from "./timeTab.js";
 import { chronoHasData } from "../core/chrono.js";
 import { contestHud, endContest } from "../core/contest/contest.js";
 import { renderSaoCampaign } from "./saoCampaignView.js";
+import { renderSaoQuests } from "./saoQuestsView.js";
+import { renderSaoRelationships } from "./saoRelationshipsView.js";
+import { renderSaoInventory } from "./saoInventoryView.js";
+import { renderSaoHistory } from "./saoHistoryView.js";
+import { renderSaoSettingsDiag } from "./saoSettingsDiagView.js";
 import { CONTEST_PRESETS } from "../core/contest/registry.js";
+
+const isSaoActive = d => isSaoChatMode() || !!d?.saoCampaign?.active;
 
 // `toggle` = the per-chat tab toggle (core/features.js) that hides the tab.
 // `hasData` = the tab is hidden outside edit mode while it has nothing to show.
 const TABS = [
-    { id: "sao_campaign", label: "Campaign", icon: "fa-solid fa-map-location-dot", hasData: d => !!d.saoCampaign },
+    { id: "sao_campaign", label: "Campaign", icon: "fa-solid fa-map-location-dot", hasData: d => isSaoActive(d) },
     { id: "party", label: "Party", icon: "fa-solid fa-users" },
-    { id: "enemies", label: "Enemies", icon: "fa-solid fa-skull", feature: "feature_enemies", hasData: d => (d.enemies || []).some(e => e.saoActive !== false) },
+    { id: "enemies", label: "Enemies", icon: "fa-solid fa-skull", feature: "feature_enemies", hasData: d => isSaoActive(d) || (d.enemies || []).some(e => e.saoActive !== false) },
+    { id: "sao_inventory", label: "Inventory", icon: "fa-solid fa-sack-dollar", saoOnly: true, hasData: d => isSaoActive(d) },
+    { id: "sao_quests", label: "Quests", icon: "fa-solid fa-scroll", saoOnly: true, hasData: d => isSaoActive(d) },
+    { id: "sao_relationships", label: "Bonds", icon: "fa-solid fa-handshake", saoOnly: true, hasData: d => isSaoActive(d) },
+    { id: "sao_history", label: "History", icon: "fa-solid fa-timeline", saoOnly: true, hasData: d => isSaoActive(d) },
+    { id: "sao_diag", label: "System", icon: "fa-solid fa-microchip", saoOnly: true, hasData: d => isSaoActive(d) },
     { id: "time", label: "Time", icon: "fa-solid fa-clock", feature: "feature_chrono", hasData: d => chronoHasData(d) },
-    { id: "shared", label: "Resource Manager", icon: "fa-solid fa-coins", toggle: "tab_shared" },
+    { id: "shared", label: "Resource Manager", icon: "fa-solid fa-coins", toggle: "tab_shared", hasData: d => !isSaoActive(d) },
     { id: "custom", label: "Custom", icon: "fa-solid fa-seedling", toggle: "tab_custom", hasData: d => (d.custom || []).length > 0 },
 ];
 
@@ -66,6 +78,7 @@ const tabVisible = tab => !tab.toggle || tabEnabled(tab.toggle);
 // Top-level tabs also vanish when their feature is off, or when they are empty
 // outside edit mode (edit mode keeps them so things can be added).
 const topTabShown = (tab, edit) => tabVisible(tab)
+    && (!tab.saoOnly || isSaoActive(stateManager.getData()))
     && (!tab.feature || !!gmSettings()[tab.feature])
     && (!tab.hasData || edit || tab.hasData(stateManager.getData()));
 const visibleCharTabs = () => CHAR_TABS.filter(tabVisible);
@@ -416,7 +429,28 @@ class MainPanel {
         const edit = this.editMode;
         switch (this.activeTab) {
             case "sao_campaign":
-                renderSaoCampaign(content);
+                renderSaoCampaign(content, {
+                    onSelectCharacter: (charId) => {
+                        this.selectedCharacterId = charId;
+                        this.activeTab = "party";
+                        this.render();
+                    },
+                });
+                break;
+            case "sao_inventory":
+                renderSaoInventory(content, edit);
+                break;
+            case "sao_quests":
+                renderSaoQuests(content, edit);
+                break;
+            case "sao_relationships":
+                renderSaoRelationships(content, edit);
+                break;
+            case "sao_history":
+                renderSaoHistory(content);
+                break;
+            case "sao_diag":
+                renderSaoSettingsDiag(content);
                 break;
             case "shared":
                 resourceManager.render(content, edit);
@@ -626,9 +660,17 @@ class MainPanel {
 
             const titleCol = $("<div>").addClass("gm_sao_card_identity");
             titleCol.append($("<span>").addClass("gm_entry_name").text(c.name));
+            if (c.saoPlayer) titleCol.append($("<span>").addClass("gm_sao_campaign_chip mode").text("PLAYER"));
             if (progression.isEnabled()) {
                 const track = progression.trackOf(c);
-                titleCol.append($("<span>").addClass("gm_sao_card_sub").text(c.progression?.level_known === false ? "Lv ?" : `Lv ${track.level}`));
+                const roleHint = c.traits?.find(t => /^role$/i.test(t.name))?.value;
+                const weaponHint = c.traits?.find(t => /^weapon$/i.test(t.name))?.value;
+                const subText = [
+                    c.progression?.level_known === false ? "Lv ?" : `Lv ${track.level}`,
+                    roleHint,
+                    weaponHint,
+                ].filter(Boolean).join(" · ");
+                titleCol.append($("<span>").addClass("gm_sao_card_sub").text(subText));
             }
             nameWrap.append(titleCol);
             top.append(nameWrap);
@@ -644,7 +686,7 @@ class MainPanel {
                     .attr("title", "Needs build — open sheet to auto build.")
                     .append($("<i>").addClass("fa-solid fa-wand-magic-sparkles")));
             }
-            if (skillTree.isEnabled()) {
+            if (skillTree.isEnabled() && (c.saoPlayer || !isSaoActive(stateManager.getData()))) {
                 const track = progression.trackOf(c);
                 const treeBtn = $("<button>")
                     .attr({ type: "button", title: `Open ${c.name}'s SAO Skill Tree` })
@@ -659,6 +701,15 @@ class MainPanel {
                     skillTreeView.open(c, edit);
                 });
                 metaRight.append(treeBtn);
+            }
+            if (!c.saoPlayer && isSaoActive(stateManager.getData())) {
+                const benchBtn = iconBtn("fa-solid fa-user-minus").attr("title", "Bench to Roster (keeps sheet & stats)");
+                benchBtn.on("click", (ev) => {
+                    ev.stopPropagation();
+                    stateManager.benchCharacterToRoster(c.id);
+                    if (this.selectedCharacterId === c.id) this.selectedCharacterId = null;
+                });
+                metaRight.append(benchBtn);
             }
             if (Number.isFinite(c.bannerY)) row.css("--gm-row-pos-y", `${c.bannerY}%`);
             if (edit) metaRight.append(this._bannerCropHandle(c, row));
@@ -797,11 +848,13 @@ class MainPanel {
 
     // ---------- Roster: lightweight allies (collapsed chips, never injected) ----------
     _renderRoster(content, edit) {
-        const roster = stateManager.getData().roster || [];
+        const data = stateManager.getData();
+        const roster = data.roster || [];
+        const saoActive = isSaoActive(data);
         const wrap = $("<div>").addClass("gm_list");
         wrap.append($("<div>").addClass("gm_section_header").append(
             $("<b>").text(`Roster (${roster.length})`),
-            $("<span>").addClass("gm_section_hint").text("Allies not fully tracked — promote to Party to track one."),
+            $("<span>").addClass("gm_section_hint").text("Benched or lightweight allies — recall to Party anytime."),
         ));
 
         const chips = $("<div>").addClass("gm_roster_chips");
@@ -810,14 +863,19 @@ class MainPanel {
             if (ally.rotated) hint.push("Benched by roster rotation — comes back when the tracker sees them rejoin the scene.");
             const chip = $("<div>").addClass("gm_roster_chip").attr("title", hint.join("\n"));
             chip.append($("<span>").text(ally.name));
-            if (edit) {
+            if (edit || (saoActive && ally.sheet)) {
                 const promote = iconBtn("fa-solid fa-user-plus")
-                    .attr("title", ally.sheet ? "Promote to Party (restores their last sheet)" : "Promote to Party");
+                    .attr("title", ally.sheet ? "Recall to Party (restores saved sheet)" : "Promote to Party");
                 promote.on("click", (e) => {
                     e.stopPropagation();
-                    const c = stateManager.promoteRosterEntry(ally.id);
+                    const c = ally.sheet && saoActive
+                        ? stateManager.recallRosterToParty(ally.id)
+                        : stateManager.promoteRosterEntry(ally.id);
                     if (c) this.selectedCharacterId = c.id;
                 });
+                chip.append(promote);
+            }
+            if (edit) {
                 const toEnemy = iconBtn("fa-solid fa-skull").attr("title", "Move to Enemies (keeps their sheet)");
                 toEnemy.on("click", (e) => {
                     e.stopPropagation();
@@ -828,7 +886,7 @@ class MainPanel {
                     e.stopPropagation();
                     stateManager.removeRosterEntry(ally.id);
                 });
-                chip.append(promote, toEnemy, del);
+                chip.append(toEnemy, del);
             }
             chips.append(chip);
         }
@@ -836,6 +894,19 @@ class MainPanel {
             chips.append($("<div>").addClass("gm_empty").text("No roster allies."));
         }
         wrap.append(chips);
+
+        const sceneNpcs = data.saoCampaign?.sceneNpcs || [];
+        if (saoActive && sceneNpcs.length) {
+            const npcHead = $("<div>").addClass("gm_section_header").append(
+                $("<b>").text(`Scene NPCs (${sceneNpcs.length})`),
+                $("<span>").addClass("gm_section_hint").text("Present in scene without bloating active party cards."),
+            );
+            const npcChips = $("<div>").addClass("gm_roster_chips");
+            for (const name of sceneNpcs) {
+                npcChips.append($("<span>").addClass("gm_sao_campaign_chip").text(name));
+            }
+            wrap.append(npcHead, npcChips);
+        }
         content.append(wrap);
     }
 
@@ -930,11 +1001,14 @@ class MainPanel {
 
     _renderEnemyList(content, edit) {
         this._renderContestHud(content);
-        const enemies = stateManager.getEnemies().filter(e => e.saoActive !== false);
+        const data = stateManager.getData();
+        const allEnemies = stateManager.getEnemies();
+        const enemies = allEnemies.filter(e => e.saoActive !== false);
+        const inactiveEnemies = allEnemies.filter(e => e.saoActive === false);
         const wrap = $("<div>").addClass("gm_list");
         const header = $("<div>").addClass("gm_section_header").append(
-            $("<b>").text("Enemies"),
-            $("<span>").addClass("gm_section_hint").text("Context-based threats. Removed ones are archived and return with their last state."),
+            $("<b>").text(`Enemies (${enemies.length})`),
+            $("<span>").addClass("gm_section_hint").text("Context-based threats. Shared HP pools and defeated foes are clearly marked."),
         );
         if (edit) {
             const s = extension_settings[extensionName];
@@ -961,15 +1035,36 @@ class MainPanel {
             header.append(addBtn);
         }
 
+        if (data.saoCampaign?.combat?.active && data.saoCampaign.combat.turnOrder) {
+            wrap.append($("<div>").addClass("gm_sao_turn_banner").text(`Turn Order: ${data.saoCampaign.combat.turnOrder}`));
+        }
+
         const list = $("<div>").addClass("gm_entry_list");
         for (const e of enemies) {
             list.append(this._buildEnemyRow(e, edit));
         }
         if (!enemies.length) {
             list.append($("<div>").addClass("gm_empty")
-                .text("No enemies in the scene. They appear automatically when the story introduces threats."));
+                .text("No active enemies in the current scene. Threats appear automatically when ⚔ COMBAT begins."));
         }
         wrap.append(header, list);
+
+        if (inactiveEnemies.length) {
+            const histHead = $("<div>").addClass("gm_section_header").append(
+                $("<b>").text(`Defeated / Past Encounters (${inactiveEnemies.length})`),
+            );
+            const clearBtn = $("<button>").attr("type", "button").addClass("menu_button gm_small_btn")
+                .append($("<i>").addClass("fa-solid fa-broom"), $("<span>").text(" Clear Inactive"));
+            clearBtn.on("click", () => stateManager.clearInactiveSaoEnemies());
+            histHead.append(clearBtn);
+            const histChips = $("<div>").addClass("gm_roster_chips");
+            for (const past of inactiveEnemies) {
+                const label = `${past.name}${past.saoDefeated ? " (Defeated)" : ""}`;
+                histChips.append($("<span>").addClass("gm_sao_campaign_chip").text(label));
+            }
+            wrap.append(histHead, histChips);
+        }
+
         content.append(wrap);
 
         if (edit) this._renderEnemyArchive(content);
@@ -982,6 +1077,12 @@ class MainPanel {
         const nameWrap = $("<div>").addClass("gm_entry_main");
         nameWrap.append($("<i>").addClass("fa-solid fa-skull").css({ marginRight: "6px", opacity: 0.85 }));
         nameWrap.append($("<span>").addClass("gm_entry_name").text(e.name));
+        if (e.saoGroupCount > 1) {
+            nameWrap.append($("<span>").addClass("gm_sao_campaign_chip branch").text(`×${e.saoGroupCount}`));
+        }
+        if (e.saoSharedPool) {
+            nameWrap.append($("<span>").addClass("gm_sao_campaign_chip mode").text("SHARED POOL"));
+        }
         if (progression.isEnabled()) {
             const track = progression.trackOf(e);
             nameWrap.append($("<span>").addClass("gm_sao_card_sub").text(e.progression?.level_known === false ? "Lv ?" : `Lv ${track.level}`));

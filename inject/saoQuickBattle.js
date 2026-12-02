@@ -19,6 +19,7 @@
 // generation narrates it; postTurn then marks those events narrated.
 
 import { getContext } from "../../../../extensions.js";
+import { getStEventTypes } from "../core/stCompat.js";
 import { saveChatConditional } from "../../../../../script.js";
 import { getMessageTimeStamp } from "../../../../RossAscends-mods.js";
 import { gmSettings, getQuickBattle, setQuickBattle, getChatMode } from "../core/features.js";
@@ -306,10 +307,11 @@ async function postSaoQuickReply(userMsgId, result) {
     };
     chat.push(message);
     const id = chat.length - 1;
+    const eventTypes = getStEventTypes(st);
     captureSwipeStateFor(id, 0);
-    await st.eventSource.emit(st.event_types.MESSAGE_RECEIVED, id, "extension");
+    if (eventTypes?.MESSAGE_RECEIVED) await st.eventSource.emit(eventTypes.MESSAGE_RECEIVED, id, "extension");
     st.addOneMessage(message);
-    await st.eventSource.emit(st.event_types.CHARACTER_MESSAGE_RENDERED, id, "extension");
+    if (eventTypes?.CHARACTER_MESSAGE_RENDERED) await st.eventSource.emit(eventTypes.CHARACTER_MESSAGE_RENDERED, id, "extension");
     await saveChatConditional();
     logDebug(`saoQuickBattle: round ${result.round} posted as message ${id}`);
 }
@@ -440,7 +442,8 @@ export function initSaoQuickBattle() {
         if (!msg?.gm_sao_quick) return;
         renderSaoQuickCards(mesEl, msg);
     });
-    st.eventSource.on(st.event_types.CHAT_CHANGED, () => {
+    const eventTypes = getStEventTypes(st);
+    if (eventTypes?.CHAT_CHANGED) st.eventSource.on(eventTypes.CHAT_CHANGED, () => {
         _pendingSao = null;
         renderSaoButton();
     });

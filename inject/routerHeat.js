@@ -15,6 +15,7 @@
 //   swipe rollback never flips it.
 
 import { getContext } from "../../../../extensions.js";
+import { getStEventTypes } from "../core/stCompat.js";
 import { gmSettings, getRouterCold, setRouterCold, hasChat } from "../core/features.js";
 import { stateManager } from "../core/stateManager.js";
 import { logDebug, gmNotify } from "../core/debug.js";
@@ -111,7 +112,8 @@ function renderButton() {
 
 export function initRouterHeat() {
     const st = getContext();
-    st.eventSource.on(st.event_types.CHAT_CHANGED, () => renderButton());
+    const eventTypes = getStEventTypes(st);
+    if (st?.eventSource && eventTypes?.CHAT_CHANGED) st.eventSource.on(eventTypes.CHAT_CHANGED, () => renderButton());
     stateManager.onChange(() => renderButton());
     document.addEventListener("gm:inputbar", () => renderButton());
     renderButton();

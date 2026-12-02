@@ -319,6 +319,18 @@
         .st_toast.warning { border-left: 3px solid #ffb84d; }
         .st_toast.error { border-left: 3px solid #e5484d; }
         .st_toast.info { border-left: 3px solid #5aa9ff; }
+
+        .st_download_btn {
+            text-decoration: none;
+            border-color: rgba(88, 214, 141, 0.45);
+            background: rgba(88, 214, 141, 0.14);
+            color: #d8ffe8;
+            font-weight: 600;
+        }
+        .st_download_btn:hover {
+            background: rgba(88, 214, 141, 0.24);
+            border-color: rgba(88, 214, 141, 0.7);
+        }
     </style>
 </head>
 <body>
@@ -329,6 +341,9 @@
                 <span>CARDINAL SYSTEM · SAO</span>
             </div>
             <div class="st_top_actions">
+                <a id="st_download_zip" class="menu_button st_download_btn" href="/download/SAO-Game-Manager-Definitive-Edition.zip" download="SAO-Game-Manager-Definitive-Edition.zip" title="Download SAO Game Manager Definitive Edition (v2.1.0) ZIP for SillyTavern">
+                    <i class="fa-solid fa-file-zipper"></i>&nbsp;Download ZIP
+                </a>
                 <button id="st_toggle_settings" class="menu_button" type="button" title="Toggle Extension Settings Drawer">
                     <i class="fa-solid fa-sliders"></i>&nbsp;Extension Settings
                 </button>
@@ -487,19 +502,21 @@
             if (/spend\s+\d+\s*sp/i.test(userAction)) {
                 return "A crisp Cardinal chime resonates overhead as your Skill Tree calibrates and commits the new Sword Skill rank to your NerveGear menu.";
             }
-            if (/\b(skill\s*tree|v7\.3|world\s*state|status\s*hud)\b/i.test(userAction)) {
+            if (/\b(skill\s*tree|v8\.2|v7\.3|world\s*state|status\s*hud)\b/i.test(userAction)) {
                 return [
                     "The Cardinal menu chimes as your live status and Sword Skill telemetry refresh.",
                     "",
                     "### WORLD STATE ###",
-                    "Day 714 · 19:44 · Boss Ante-Chamber · Floor 74",
-                    "◆ Labyrinth Boss Room · Anti-Crystal Zone",
-                    "Era: Aincrad · Late Campaign · 74F",
-                    "Identity: Kirito | Lv 14 · XP 480/750 · SP 6 | Solo Beater",
+                    "Day 714 · 2024-10-18 · 19:44 AST",
+                    "◆ Aincrad → Floor 74 → Labyrinth → Boss Ante-Chamber",
+                    "Era: SAO-AIN-01 · Lane MAIN · canon baseline",
+                    "Campaign Objective: Defeat The Gleam Eyes and clear Floor 74",
+                    "Identity: Kirito · Lv 14 · XP 480/750 · SP 6 | Solo Beater · Kit: Elucidator (Pow 18) + Blackwyrm Coat",
                     "Loadout: Sonic Leap ✓ (Pow 16 · MP 2 · CD 2) · Rage Spike ✓ (Pow 12 · MP 0 · CD 1)",
-                    "Condition: HP 320/360 · MP 34/36 — Resources: ¤ 3,420 · Potion ×3 · party 3/4",
-                    "Party: Asuna (Vanguard) · Klein (Samurai)",
-                    "Threads — Current Scene: Holding the vanguard against The Gleam Eyes.",
+                    "Condition: HP 320/360 · MP 34/36 · Focused",
+                    "Resources: ¤ 3,420 col · Healing Potion ×3 · Teleport Crystal ×2",
+                    "Party: Asuna (Lambent Light · Vanguard) · Klein (Katana · Vanguard)",
+                    "Threads — Current Scene: Holding the vanguard against The Gleam Eyes. | Open: Coordinate Switch timing",
                     "***",
                     "",
                     "🌳 SKILL TREE · Kirito · Lv 14 · SP 6",
@@ -641,6 +658,32 @@
             st.resetDemoChat();
             renderChat();
             await st.eventSource.emit(st.event_types.CHAT_CHANGED);
+        });
+
+        document.getElementById("st_download_zip").addEventListener("click", async (e) => {
+            e.preventDefault();
+            const btn = e.currentTarget;
+            if (btn.dataset.downloading === "1") return;
+            btn.dataset.downloading = "1";
+            try {
+                const res = await fetch("/download/SAO-Game-Manager-Definitive-Edition.zip");
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const blob = await res.blob();
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = "SAO-Game-Manager-Definitive-Edition.zip";
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 4000);
+                window.toastr?.success("Downloading SAO-Game-Manager-Definitive-Edition.zip", "Extension Package");
+            } catch (err) {
+                window.toastr?.warning("Using direct download link...", "Extension Package");
+                window.location.href = "/download/SAO-Game-Manager-Definitive-Edition.zip";
+            } finally {
+                delete btn.dataset.downloading;
+            }
         });
 
         // Initial render and emit CHAT_CHANGED once extension jQuery startup completes

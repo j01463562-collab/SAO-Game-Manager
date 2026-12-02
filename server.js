@@ -70,6 +70,18 @@ app.get("/user/files/:name", (req, res) => {
     res.type("image/png").send(buf);
 });
 
+// Direct download endpoints for the packaged SillyTavern extension ZIP
+const handleZipDownload = (_req, res) => {
+    const zipPath = path.join(ROOT, "SAO-Game-Manager-Definitive-Edition.zip");
+    res.download(zipPath, "SAO-Game-Manager-Definitive-Edition.zip", (err) => {
+        if (err && !res.headersSent) {
+            res.status(404).json({ error: "SAO-Game-Manager-Definitive-Edition.zip not found" });
+        }
+    });
+};
+app.get("/download/SAO-Game-Manager-Definitive-Edition.zip", handleZipDownload);
+app.get("/SAO-Game-Manager-Definitive-Edition.zip", handleZipDownload);
+
 // Mount the SillyTavern extension files at their expected extensionFolderPath
 app.use(
     "/scripts/extensions/third-party/SAO-Game-Manager",

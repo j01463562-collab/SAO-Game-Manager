@@ -6,6 +6,8 @@ export const managerProfileId = "sao";
 export const chatStorageKey = `game_manager_${managerProfileId}`;
 export const legacyChatStorageKeys = ["game_manager"];
 export const extensionName = "GameManagerSAO";
+export const extensionVersion = "2.1.0";
+export const schemaVersion = 2;
 // Resolve the installed extension directory from this module's actual URL.
 // This keeps forks/renamed repositories installable without editing a stale
 // hard-coded `game-manager-st` path after GitHub cloning.

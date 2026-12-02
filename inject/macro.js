@@ -9,6 +9,7 @@
 import { macros as macroSystem } from "../../../../macros/macro-system.js";
 import { logDebug } from "../core/debug.js";
 import { buildLowPriority, consumeHigh } from "../core/injection.js";
+import { nativeSaoPromptInjectionEnabled } from "./nativePromptInjection.js";
 
 const _registered = new Set();
 
@@ -27,10 +28,10 @@ function safeRegister(key, description, handler) {
 
 export function initMacros() {
     safeRegister("gamemaster-low-priority", "Game Manager low-priority context: warnings + always-inject shared resources. Empty when nothing is relevant.", () => {
-        return buildLowPriority();
+        return nativeSaoPromptInjectionEnabled() ? "" : buildLowPriority();
     });
     safeRegister("gamemaster-high-priority", "Game Manager high-priority reports: pending roll results and transactions. Consumed once per generation.", () => {
-        return consumeHigh();
+        return nativeSaoPromptInjectionEnabled() ? "" : consumeHigh();
     });
     logDebug("macros registered:", [..._registered]);
 }

@@ -1,5 +1,6 @@
-// Injection core — builds the minimal XML context blocks exposed through the
-// {{gamemaster-low-priority}} and {{gamemaster-high-priority}} macros.
+// Injection core — builds the minimal XML context blocks used by native
+// SillyTavern extension prompts in SAO chats and by the legacy
+// {{gamemaster-low-priority}} / {{gamemaster-high-priority}} macro fallback.
 //
 // Low priority (persistent context, non-immediate): active warnings and the
 // values of shared resources flagged "always inject". Rendered only when
@@ -12,7 +13,9 @@
 // is discarded at the next pre-turn (discardPending): a roll from an earlier
 // turn must never reach a later prompt as if it had just been resolved.
 //
-// Everything here is gated by the feature_injection setting in the macros.
+// Everything here is gated by the feature_injection setting. In SAO mode,
+// inject/nativePromptInjection.js installs these blocks through setExtensionPrompt;
+// non-SAO chats may continue to use the legacy macros.
 
 import { extension_settings, getContext } from "../../../../extensions.js";
 import { extensionName, CHARACTER_STATES } from "./constants.js";
@@ -28,6 +31,7 @@ import { scenarioBriefInjection } from "./scenarioBrief.js";
 // module-level queue; a tiny indirection avoids a circular import).
 import { drainSaoQuickHistory, queueSaoQuickNarration } from "./saoCombatNarration.js";
 import { isSaoTree, effectivePower, saoXpToNext } from "./saoSkillCatalog.js";
+import { saoRuntimeMetrics } from "./adapters/sao82/index.js";
 
 let _pendingHigh = [];
 let _pendingLow = [];
@@ -324,7 +328,9 @@ export function consumeHigh() {
     if (turn.length) {
         blocks.push(block("gamemaster_turn_context", "Background facts for this turn. Use them for consistency; don't recite them.", turn));
     }
-    return blocks.join("\n");
+    const result = blocks.join("\n");
+    saoRuntimeMetrics.lastInjectionChars = result.length;
+    return result;
 }
 
 export function clearHigh() {
@@ -413,13 +419,14 @@ export function buildLowPriority() {
     if (!cacheFirst()) parts.push(...buildTurnContext());
 
     if (!parts.length) return "";
-    return block("gamemaster_context", "Tracked facts about the story. Keep the narration consistent with them without reciting them; warnings are imminent needs.", parts);
+    const out = block("gamemaster_context", "Tracked facts about the story. Keep the narration consistent with them without reciting them; warnings are imminent needs.", parts);
+    saoRuntimeMetrics.lastInjectionChars = (saoRuntimeMetrics.lastInjectionChars || 0) + out.length;
+    return out;
 }
 
 
-// SAO campaign state captured from the v7.3 HUD. This is a compact, persistent
-// context block for the next generation; it is separate from the user's
-// Game Manager scenario brief and follows the active SAO lane/world clock.
+// SAO campaign state captured from the v8.2/v7.3 HUD. Compact, persistent
+// context block for the next generation; separate from the generic scenario brief.
 function saoCampaignBlock(d) {
     const c = d.saoCampaign;
     if (!c || typeof c !== "object") return "";
@@ -430,6 +437,7 @@ function saoCampaignBlock(d) {
     if (c.arc) lines.push(`Active arc: ${c.arc}`);
     if (c.modes?.length) lines.push(`Modes: ${c.modes.join(" · ")}`);
     if (c.mirror) lines.push(`Mirror: ${c.mirror}`);
+    if (c.divergence) lines.push(`Divergence: ${c.divergence}`);
     if (c.identity?.name) {
         const id = c.identity;
         const sheet = (d.characters || []).find(ch => String(ch.name || "").toLowerCase() === String(id.name || "").toLowerCase());
@@ -447,19 +455,21 @@ function saoCampaignBlock(d) {
         lines.push(`Player: ${id.name}${level !== null && level !== undefined ? ` · Lv ${level}` : ""}${exp !== null && exp !== undefined ? ` · XP ${exp}/${expMax}` : ""}${sp !== null && sp !== undefined ? ` · SP ${sp}` : ""}${id.role ? ` · ${id.role}` : ""}`);
     }
     if (!lines.length) return "";
-    return block("sao_campaign_state", "Persistent SAO v7.3 campaign facts synchronized from the latest committed HUD. Use these as continuity and state context; do not treat old scene text as a new event.", lines.map(txt));
+    return block("sao_campaign_state", "Persistent SAO v8.2 campaign facts synchronized from the latest committed HUD. Use these as continuity and state context; do not treat old scene text as a new event.", lines.map(txt));
 }
 
-// Volatile SAO state is injected per turn so clock/location/party/combat changes
-// do not invalidate the cached persistent context block every message.
+// Volatile SAO state injected per turn (clock, location, active party, lane wallet, quests, combat).
 function saoCampaignTurnBlock(d) {
     const c = d.saoCampaign;
     if (!c || typeof c !== "object") return "";
     const lines = [];
-    if (c.dayLine) lines.push(`Clock: ${c.dayLine}`);
-    if (c.place) lines.push(`Location: ${c.place}`);
+    const clockLine = c.day?.raw || c.dayLine || "";
+    const locLine = c.location?.raw || c.place || "";
+    if (clockLine) lines.push(`Clock: ${clockLine}`);
+    if (locLine) lines.push(`Location: ${locLine}`);
     if (c.currentScene) lines.push(`Current scene: ${c.currentScene}`);
     if (c.openThreads?.length) lines.push(`Open threads: ${c.openThreads.slice(0, 6).join(" · ")}`);
+    if (c.pairInteraction?.length) lines.push(`Pair interaction: ${c.pairInteraction.join(" / ")}`);
 
     const findSheet = name => (d.characters || []).find(ch => String(ch.name || "").toLowerCase() === String(name || "").toLowerCase());
     const readResource = (sheet, pattern) => (sheet?.resources || []).find(r => pattern.test(String(r.name || "")));
@@ -477,7 +487,7 @@ function saoCampaignTurnBlock(d) {
         const hpText = hp ? `HP ${hp.value ?? 0}/${hp.max ?? "?"}` : "";
         const mpText = mp ? `MP ${mp.value ?? 0}/${mp.max ?? "?"}` : "";
         const statuses = (sheet.statuses || []).map(st => st.name).filter(Boolean).slice(0, 4);
-        const items = (sheet.inventory || []).filter(it => Number(it.qty) > 0).slice(0, 5).map(it => `${it.name} ×${it.qty ?? 1}`);
+        const items = (sheet.inventory || []).filter(it => Number(it.qty) > 0).slice(0, 6).map(it => `${it.name} ×${it.qty ?? 1}`);
         return `${label}: ${levelText}${xpText}${hpText ? ` · ${hpText}` : ""}${mpText ? ` · ${mpText}` : ""}${statuses.length ? ` · Conditions: ${statuses.join(", ")}` : ""}${items.length && includeInventory ? ` · Inventory: ${items.join(", ")}` : ""}`;
     };
 
@@ -487,8 +497,9 @@ function saoCampaignTurnBlock(d) {
         if (sheetSummary) lines.push(sheetSummary);
     }
 
-    if (c.activeParty?.length) {
-        const party = c.activeParty.map(member => {
+    const partyList = Array.isArray(c.party) && c.party.length ? c.party : (c.activeParty || []);
+    if (partyList.length) {
+        const party = partyList.map(member => {
             const sheet = findSheet(member.name);
             const summary = sheet ? summarizeSheet(sheet, member.name) : member.name;
             const extras = [member.weapon, member.role].filter(Boolean).join(" · ");
@@ -497,11 +508,19 @@ function saoCampaignTurnBlock(d) {
         if (party.length) lines.push(`Active party sheets: ${party.join(" | ")}`);
     }
 
-    if (c.activeWalletKey && c.wallets?.[c.activeWalletKey] !== undefined) {
-        lines.push(`Active-world wallet (${c.activeWalletKey}): ¤ ${c.wallets[c.activeWalletKey]}`);
+    const walletRes = c.activeWalletKey ? (d.sharedResources || []).find(r => r?.saoWalletKey === c.activeWalletKey) : null;
+    const walletQty = walletRes ? walletRes.qty : c.wallets?.[c.activeWalletKey];
+    if (c.activeWalletKey && walletQty !== undefined) {
+        lines.push(`Active-world wallet (${c.activeWalletKey}): ¤ ${walletQty} ${c.currencyUnit || ""}`.trim());
     }
-    if (c.combat) {
-        const foes = (c.combat.foes || []).map(f => `${f.name} Lv ${f.level ?? "?"} ${f.hp ?? "?"}/${f.hpMax ?? "?"} HP`).join(" · ");
+
+    const activeQuests = (d.quests || []).filter(q => ["accepted", "attempted", "partial"].includes(q.status)).slice(0, 4);
+    if (activeQuests.length) {
+        lines.push(`Active quests: ${activeQuests.map(q => `${q.title} [${q.status}]`).join(" ; ")}`);
+    }
+
+    if (c.combat && c.combat.active !== false) {
+        const foes = (c.combat.foes || []).map(f => `${f.name}${f.level != null ? ` Lv ${f.level}` : ""} ${f.hp ?? "?"}/${f.hpMax ?? "?"} HP${f.sharedHp ? " (shared)" : ""}`).join(" · ");
         if (c.combat.round !== null && c.combat.round !== undefined) lines.push(`Combat round: ${c.combat.round}`);
         if (foes) lines.push(`Active foes: ${foes}`);
         if (c.combat.party?.length) {
@@ -514,13 +533,17 @@ function saoCampaignTurnBlock(d) {
             });
             if (partyLines.length) lines.push(`Combat party: ${partyLines.join(" | ")}`);
         }
-        if (c.combat.statuses?.length) lines.push(`Combat conditions: ${c.combat.statuses.map(st => `${st.owner}: ${st.name} (${st.duration})`).join(" · ")}`);
+        if (c.combat.statuses?.length) lines.push(`Combat conditions: ${c.combat.statuses.map(st => `${st.owner}: ${st.name}${st.duration != null ? ` (${st.duration})` : ""}`).join(" · ")}`);
         if (c.combat.turnOrder) lines.push(`Turn order: ${c.combat.turnOrder}`);
     }
 
     const playerSheet = c.identity?.name ? findSheet(c.identity.name) : null;
     const cooldowns = (playerSheet?.skills || []).filter(skill => Number(skill.cooldown_left) > 0).slice(0, 8);
     if (cooldowns.length) lines.push(`Skills on cooldown: ${cooldowns.map(skill => `${skill.name} (${skill.cooldown_left} rounds)`).join(" · ")}`);
+
+    const recentEvents = (d.eventJournal || []).slice(-3).map(e => e.summary).filter(Boolean);
+    if (recentEvents.length) lines.push(`Recent committed events: ${recentEvents.join(" | ")}`);
+
     if (!lines.length) return "";
     return block("sao_turn_state", "Current SAO turn facts synchronized from the latest World State or Combat HUD. These are existing state, not new events.", lines.map(txt));
 }
