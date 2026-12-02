@@ -1,4 +1,4 @@
-# SAO Game Manager — Definitive Edition (v2.1.0)
+# SAO Game Manager — Definitive Edition (v2.1.1)
 
 A persistent world-state ledger, deterministic HUD synchronizer, Quest/Inventory/Cast/History suite, and Cardinal Quick Battle engine for **SillyTavern**, built and validated against **Sword Art Online RPG — The Living World (v8.2.0)**. The generic Game Manager systems remain available in non-SAO chats; legacy v7.3 parsing paths are retained for migration/reference but are not certified by the v8.2 validation report.
 
@@ -80,8 +80,8 @@ node tools/validate-sao82-card.js /path/to/SAO_Living_World_v8.2.0.json
 - [`docs/INSTALLATION_GUIDE.md`](docs/INSTALLATION_GUIDE.md) — SillyTavern, Windows, manual ZIP, and standalone host setup
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Adapter registry, Schema v2, 4-tier NPCs, caching & LLM gating
 - [`docs/SAO_V82_INTEGRATION_REPORT.md`](docs/SAO_V82_INTEGRATION_REPORT.md) — Compatibility audit with `SAO Living World v8.2.0`
-- [`docs/MIGRATION_GUIDE.md`](docs/MIGRATION_GUIDE.md) — Safe upgrade from `v1.76` / `v1.77` (`schemaVersion: 1`) to `2.1.0` (`schemaVersion: 2`)
-- [`docs/CHANGELOG_DEFINITIVE.md`](docs/CHANGELOG_DEFINITIVE.md) — Full `2.1.0` changelog
+- [`docs/MIGRATION_GUIDE.md`](docs/MIGRATION_GUIDE.md) — Safe upgrade from `v1.76` / `v1.77` (`schemaVersion: 1`) to `2.1.1` (`schemaVersion: 2`)
+- [`docs/CHANGELOG_DEFINITIVE.md`](docs/CHANGELOG_DEFINITIVE.md) — Full `2.1.1` changelog
 - [`docs/RELEASE_NOTES.md`](docs/RELEASE_NOTES.md) — Definitive Edition release highlights
 - [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md) — Verified automated tests, benchmarks, and explicit live-LLM caveats
 

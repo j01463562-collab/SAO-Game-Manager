@@ -29,7 +29,7 @@ import { CHARACTER_CONTAINERS } from "./schemas.js";
 import { scenarioBriefInjection } from "./scenarioBrief.js";
 // SAO Quick Battle delayed narration (inject/saoQuickBattle.js owns the
 // module-level queue; a tiny indirection avoids a circular import).
-import { drainSaoQuickHistory, queueSaoQuickNarration } from "./saoCombatNarration.js";
+import { drainSaoQuickHistory, queueSaoQuickNarration } from "./saoCombat/saoCombatNarration.js";
 import { isSaoTree, effectivePower, saoXpToNext } from "./saoSkillCatalog.js";
 import { saoRuntimeMetrics } from "./adapters/sao82/index.js";
 
