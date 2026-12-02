@@ -82,6 +82,9 @@
                     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                 </div>
                 <div class="inline-drawer-content" style="display:none;">
+                    <div class="gm_field gm_player_row">
+                        <div class="gm_entry_meta">SAO Living World combat and state tracking are JavaScript-only. Automatic Game Manager pre-pass and post-pass LLM calls are bypassed in SAO mode. These switches are retained for generic non-SAO chats and optional manual helper tools; they are not required for SAO gameplay.</div>
+                    </div>
                     <div class="gm_settings_grid">
                         <label class="checkbox_label" for="gm_setting_pre_pass" title="An LLM judges every action (rolls, transactions, warnings) instead of keyword matching">
                             <input id="gm_setting_pre_pass" type="checkbox" />
@@ -118,10 +121,6 @@
                         <label class="checkbox_label" for="gm_setting_auto_update" title="Post-pass: an LLM analyses each exchange and applies tool-tag state changes">
                             <input id="gm_setting_auto_update" type="checkbox" />
                             <span>Agentic updates</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_sao_llm_postpass" title="Optional supplementary LLM post-pass in SAO mode. Off by default because the v8.2 HUD parser syncs all state deterministically with zero extra API calls.">
-                            <input id="gm_setting_sao_llm_postpass" type="checkbox" />
-                            <span>SAO supplementary post-pass</span>
                         </label>
                     </div>
                     <div class="gm_field gm_field_inline gm_player_row">

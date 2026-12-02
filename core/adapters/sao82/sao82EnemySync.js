@@ -3,6 +3,7 @@
 // levels only, and non-destructive archival of defeated/inactive encounters.
 
 import { ensureResource, normalizeNameKey } from "./sao82CharacterSync.js";
+import { writeSaoQuickRuntime } from "../../saoCombat/saoQuickRuntime.js";
 
 const COMBAT_TAG_RE = /^(?:v73|v82|sao)_combat$/i;
 
@@ -21,6 +22,7 @@ export function archiveActiveEnemies(data, options = {}) {
         const before = (enemy.statuses || []).length;
         enemy.statuses = (enemy.statuses || []).filter(s => !COMBAT_TAG_RE.test(String(s?.saoSource || "")));
         if (enemy.statuses.length !== before) changed = true;
+        writeSaoQuickRuntime(enemy, { statuses: [], telegraph: null, defeatRecorded: !!enemy.saoDefeated }, { includeTelegraph: true });
     }
     if (changed && options.reason) {
         data.saoCampaign = data.saoCampaign || {};
@@ -169,6 +171,20 @@ export function syncCombatEnemies(data, combat, options = {}) {
             !COMBAT_TAG_RE.test(String(s?.saoSource || "")) || activeSet.has(normalizeNameKey(s?.name))
         );
         if (enemy.statuses.length !== before) changed = true;
+        const quickStatuses = (combat.statuses || []).filter(st =>
+            normalizeNameKey(st.owner) === normalizeNameKey(enemy.name)
+            || foeIdentityKey(st.owner) === foeIdentityKey(enemy.name)
+        ).map(st => ({
+            name: st.name,
+            rounds: st.duration == null ? 0 : Math.max(0, Math.trunc(Number(st.duration) || 0)),
+            persistent: st.duration == null,
+            note: `Synchronized from SAO COMBAT HUD${st.duration == null ? " (until cleared)" : ` (${st.duration} round(s))`}`,
+        }));
+        writeSaoQuickRuntime(enemy, {
+            statuses: quickStatuses,
+            telegraph: null,
+            defeatRecorded: !!enemy.saoDefeated,
+        }, { includeTelegraph: true });
     }
 
     return { changed, activeFoes: activeFoeObjects };

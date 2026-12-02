@@ -1,4 +1,4 @@
-# SAO Game Manager — Definitive Edition (v2.1.4)
+# SAO Game Manager — Definitive Edition (v2.1.5)
 
 A persistent world-state ledger, deterministic HUD synchronizer, Quest/Inventory/Cast/History suite, and Cardinal Quick Battle engine for **SillyTavern**, built and validated against **Sword Art Online RPG — The Living World (v8.2.0)**. The generic Game Manager systems remain available in non-SAO chats; legacy v7.3 parsing paths are retained for migration/reference but are not certified by the v8.2 validation report.
 
@@ -23,14 +23,15 @@ A persistent world-state ledger, deterministic HUD synchronizer, Quest/Inventory
   - **Quests** (`ui/saoQuestsView.js`): Persistent 7-status SAO v8.2 quest board (`available`, `offered`, `accepted`, `in_progress`, `completed`, `failed`, `expired`) with status filters and inline editing.
   - **Relationships** (`ui/saoRelationshipsView.js`): `pairInteraction` highlights, stances, trust/bond notes, and full Scene NPC directory.
   - **History** (`ui/saoHistoryView.js`): Filterable, swipe-idempotent `eventJournal`, Divergence Ledger, Quick Battle rounds, and portable `CAMPAIGN SAVE` import/export.
-  - **Diagnostics** (`ui/saoSettingsDiagView.js`): Live card detection, parse/sync/injection/LLM-saved telemetry, toggles, **Re-Sync Chat History**, **Flush State**, and **Validate State Integrity**.
+  - **Diagnostics** (`ui/saoSettingsDiagView.js`): Live card detection, parse/sync/injection/LLM-saved telemetry, JavaScript-only SAO engine behavior, **Re-Sync Chat History**, **Flush State**, and **Validate State Integrity**.
 - **Native SillyTavern Prompt Integration**:
   - SAO chats automatically install Game Manager's stable campaign context and current-turn state through SillyTavern's `getContext().setExtensionPrompt()` API before prompt assembly.
   - No Prompt Manager macros are required by default. The legacy `{{gamemaster-low-priority}}` and `{{gamemaster-high-priority}}` macros remain available as a fallback when native injection is disabled.
   - The stable campaign block is inserted at an earlier chat depth; volatile turn context is placed near the current input. Both are removed on chat switches to prevent cross-chat leakage.
-  - In `SAO Living World` mode, **sao_llm_postpass** defaults to `false`; the v8.2 HUD adapter performs deterministic state reconciliation without an additional post-pass LLM call.
+  - In `SAO Living World` mode, automatic Game Manager pre-pass and post-pass LLM calls are always bypassed. The v8.2 HUD adapter performs deterministic JavaScript reconciliation. The only routine model call is SillyTavern's ordinary story response after you send a message or request battle narration.
 - **Deterministic Cardinal Quick Battle (`inject/saoQuickBattle.js`)**:
-  - Resolves tactical Sword Skill, Guard, and Potion rounds locally in <0.4 ms/round (0 LLM calls), enforcing MP, HP, 5-path Skill Tree rank prerequisites, cooldowns, and Status durations.
+  - Lightning bolt ON intercepts combat turns before story generation and resolves supported attacks, Sword Skills, guard, items, ally/enemy turns, HP/MP, cooldowns, status effects, defeats, and rewards in JavaScript (0 LLM calls for a successful quick round).
+  - Each result is persisted in the per-chat battle journal. Turn the bolt OFF and send a normal message, or press **Narrate Battle So Far**, to have the character model turn the stored results into prose. The model is instructed not to reroll or invent actions; JavaScript parses the resulting SAO HUD and updates the sheets.
 
 ---
 
@@ -44,9 +45,9 @@ A persistent world-state ledger, deterministic HUD synchronizer, Quest/Inventory
    ```
 3. Click **Install for me** and reload SillyTavern.
 
-## UI startup repair (v2.1.4)
+## UI startup repair and drag recovery (v2.1.5)
 
-The extension now waits for SillyTavern `APP_INITIALIZED`, mounts a minimal floating window and settings drawer before importing the full feature set, and uses `renderExtensionTemplateAsync()` with an HTTP-checked fetch fallback. Settings, the main panel, and optional integrations are loaded in isolated stages. If a later module fails, the already-mounted panel remains visible and reports the failing module instead of the whole interface disappearing. See [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md) for the exact test scope and live-host verification boundary.
+The extension now waits for SillyTavern `APP_INITIALIZED`, mounts a minimal floating window and settings drawer before importing the full feature set, and uses `renderExtensionTemplateAsync()` with an HTTP-checked fetch fallback. The broken `stageLabel` import that prevented the main panel from loading is fixed, all local named imports are checked, and a native bootstrap drag handler keeps the window movable even if a later UI module fails. See [`docs/QUICK_BATTLE_WORKFLOW.md`](docs/QUICK_BATTLE_WORKFLOW.md) for the JavaScript combat/story handoff, and [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md) for the exact test scope and live-host verification boundary.
 
 ---
 

@@ -289,16 +289,19 @@ export function renderSaoCampaign(container, opts = {}) {
             modeChip.append($("<span>").addClass("gm_sao_campaign_chip").text(`${liveFoes} live foe(s)`));
         }
         qbBox.append(modeChip);
+        qbBox.append($("<div>").addClass("gm_entry_meta").text(
+            "Bolt ON: each message resolves a combat round locally in JavaScript and stores the exact results without calling the story model. Bolt OFF: send a normal message to have the story model narrate the stored battle history; the manager then parses the returned SAO HUD in JavaScript. You can also narrate the fight so far with the button below."
+        ));
 
         const btnRow = $("<div>").addClass("gm_sao_qb_buttons");
-        const narrateBtn = $("<button>").attr("type", "button").addClass("menu_button gm_small_btn").text("Narrate Completed Battle");
+        const narrateBtn = $("<button>").attr("type", "button").addClass("menu_button gm_small_btn").text("Narrate Battle So Far");
         narrateBtn.on("click", async () => {
             narrateBtn.prop("disabled", true).text("Narrating…");
-            try { await narrateCompletedBattle(); } finally { narrateBtn.prop("disabled", false).text("Narrate Completed Battle"); }
+            try { await narrateCompletedBattle(); } finally { narrateBtn.prop("disabled", false).text("Narrate Battle So Far"); }
         });
         if (!pending.length) narrateBtn.prop("disabled", true);
 
-        const returnBtn = $("<button>").attr("type", "button").addClass("menu_button gm_small_btn").text("Return to Normal Narration");
+        const returnBtn = $("<button>").attr("type", "button").addClass("menu_button gm_small_btn").text("Turn Bolt Off / Normal Narration");
         returnBtn.on("click", () => {
             if (setQuickBattle(false)) narrateBtn.prop("disabled", true);
         });

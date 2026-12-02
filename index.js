@@ -3,13 +3,15 @@ import { extensionName, extensionVersion } from "./core/constants.js";
 import { resolveExtensionSettingsHost } from "./core/uiMount.js";
 import { registerUiStartup } from "./core/uiStartup.js";
 import { getExtensionTemplateFolder } from "./core/uiTemplate.js";
+import { installNativeWindowDrag } from "./core/uiDragFallback.js";
 
-const BOOTSTRAP_VERSION = "2.1.4";
+const BOOTSTRAP_VERSION = "2.1.5";
 const BOOT_LOG = "[SAO Game Manager]";
 let startupPromise = null;
 let mountedWindow = null;
 let mountedSettingsBlock = null;
 let mountedUiHandlers = null;
+let persistSettingsDebounced = null;
 let startupErrors = [];
 
 function logStage(name, details = undefined) {
@@ -151,7 +153,17 @@ async function loadUiTemplate() {
     openButton.addEventListener("click", openWindow);
     closeButton.addEventListener("click", closeWindow);
     floatingWindow.dataset.gmBootstrapFallbackControls = "true";
-    mountedUiHandlers = { openButton, closeButton, openWindow, closeWindow };
+    const removeFallbackDrag = installNativeWindowDrag(floatingWindow, {
+        onCommit: geometry => {
+            const settings = extension_settings[extensionName] ||= {};
+            settings.window_state ||= {};
+            Object.assign(settings.window_state, geometry);
+            try { persistSettingsDebounced?.(); } catch (error) {
+                console.warn(`${BOOT_LOG} Could not persist fallback drag geometry.`, error);
+            }
+        },
+    });
+    mountedUiHandlers = { openButton, closeButton, openWindow, closeWindow, removeFallbackDrag };
 
     return { floatingWindow, settingsBlock, source, templateUrl: templateUrl.href, openWindow, closeWindow };
 }
@@ -201,6 +213,7 @@ async function initializeGameManager() {
             try {
                 await settingsModule.loadSettings();
                 settingsModule.initSettingsListeners();
+                persistSettingsDebounced = settingsModule.persistSettingsDebounced;
                 logStage("Settings loaded");
             } catch (error) {
                 recordStartupError("Settings initialization", error);
@@ -249,6 +262,7 @@ async function initializeGameManager() {
                 // handlers that mainPanel.init() has installed on these nodes.
                 mountedUiHandlers?.openButton?.removeEventListener("click", mountedUiHandlers.openWindow);
                 mountedUiHandlers?.closeButton?.removeEventListener("click", mountedUiHandlers.closeWindow);
+                mountedUiHandlers?.removeFallbackDrag?.();
                 mountedUiHandlers = null;
                 if (mountedWindow) delete mountedWindow.dataset.gmBootstrapFallbackControls;
             }

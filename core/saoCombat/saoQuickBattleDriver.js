@@ -166,8 +166,9 @@ export function resolveQuickRound(state, rawAction, opts = {}) {
             + (state.saoCampaign?.pendingXp || 0);
         // Last Attack rule: killer's side takes full XP — the player's party
         // dealt the final blow in a quick round, so full XP is awarded.
-        completeEncounter(encounter, { outcome: "complete", xp, drops: newlyDefeated.flatMap(f => f.drops || []) });
-        outcome = { xp, defeated: newlyDefeated.map(f => f.name) };
+        const drops = newlyDefeated.flatMap(f => Array.isArray(f.drops) ? f.drops : []);
+        completeEncounter(encounter, { outcome: "complete", xp, drops });
+        outcome = { xp, defeated: newlyDefeated.map(f => f.name), drops };
     } else if (isDefeated(player) && (state.party || []).every(a => isDefeated(a))) {
         completeEncounter(encounter, { outcome: "defeated" });
         outcome = { defeat: true };

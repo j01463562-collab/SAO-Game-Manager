@@ -14,6 +14,7 @@ import {
 import { detectActiveWorldAdapter } from "../worldRegistry.js";
 import { migrateGameManagerData } from "../../migrations.js";
 import { saoMaxMpForLevel, buildSaoTree } from "../../saoSkillCatalog.js";
+import { readSaoQuickRuntime } from "../../saoCombat/saoQuickRuntime.js";
 
 const SAMPLE_V82_WORLD = [
     "Cold azure lantern light fills the winding corridor of Floor 22.",
@@ -44,7 +45,7 @@ const SAMPLE_V82_COMBAT = [
     "Party: Kirito HP ■■■■ 860/920 MP 70/92 · Asuna HP ■■■■ 790/840 MP 64/70",
     "Turn order: Asuna → Kirito → Ruin Kobold Trooper → Kobold Lord",
     "Skills: Kirito — Sonic Leap ⏱1 · Vorpal Strike ✓",
-    "Status: Kirito — Focused (2t) · Asuna — Guarded (1t)",
+    "Status: Kirito — Focused (2t) · Asuna — Guarded (1t) · Kobold Lord — Stunned (1t)",
 ].join("\n");
 
 test("Test A: World Card Detection matches SAO v8.2.0 card and rejects non-SAO cards", () => {
@@ -126,11 +127,21 @@ test("Test D: Enemy shared pool vs individual pool, unknown level preservation, 
     assert.equal(lord.progression.level, 44);
     assert.equal(lord.progression.level_known, true);
 
-    // Peaceful WORLD STATE archives active enemies rather than deleting history
+    // The same HUD statuses seed the JavaScript quick-combat runtime.
+    const kirito = data.characters.find(c => c.name === "Kirito");
+    const asuna = data.characters.find(c => c.name === "Asuna");
+    assert.equal(readSaoQuickRuntime(kirito).statuses.find(s => s.name === "FOCUSED")?.rounds, 2);
+    assert.equal(readSaoQuickRuntime(asuna).statuses.find(s => s.name === "GUARDED")?.rounds, 1);
+    assert.equal(readSaoQuickRuntime(lord).statuses.find(s => s.name === "STUNNED")?.rounds, 1);
+
+    // Peaceful WORLD STATE archives active enemies and clears combat-only runtime statuses.
     const worldParsed = parseSao82Message(SAMPLE_V82_WORLD);
     syncStateFromSao82(data, worldParsed, { chatId: "c3", mesId: 3, swipeId: 0 });
     assert.equal(data.enemies.every(e => e.saoActive === false), true);
     assert.equal(data.saoCampaign.combat.active, false);
+    assert.equal(readSaoQuickRuntime(kirito).statuses.length, 0);
+    assert.equal(readSaoQuickRuntime(asuna).statuses.length, 0);
+    assert.equal(readSaoQuickRuntime(lord).statuses.length, 0);
 });
 
 test("Test E: v8.2 edge cases (regex HTML, UW clock, blank dashes, lane currencies, CAMPAIGN SAVE)", () => {

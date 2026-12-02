@@ -11,7 +11,6 @@ import { CONTEST_PRESETS } from "../core/contest/registry.js";
 const CHECKBOXES = {
     enabled: "gm_setting_enabled",
     auto_update: "gm_setting_auto_update",
-    sao_llm_postpass: "gm_setting_sao_llm_postpass",
     debug_mode: "gm_setting_debug_mode",
     open_panel_on_start: "gm_setting_open_panel",
     feature_bubble_button: "gm_setting_bubble_btn",
@@ -73,7 +72,7 @@ const CHECKBOXES = {
 export const defaultSettings = {
     enabled: true,
     auto_update: true, // Parse AI tool-tags (change_values etc.) on received messages. Off while the system is a placeholder.
-    sao_llm_postpass: false, // Optional supplementary LLM post-pass in SAO mode (default OFF — deterministic v8.2 HUD parser updates state cleanly).
+    sao_llm_postpass: false, // Legacy compatibility only; SAO post-pass calls are permanently bypassed.
     sao_native_prompt_injection: true, // Use SillyTavern's native setExtensionPrompt API for SAO context; no manual Prompt Manager macros required.
     debug_mode: false,
     open_panel_on_start: true,

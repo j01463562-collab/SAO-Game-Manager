@@ -14,6 +14,7 @@ import { stateManager, playerLabel } from "../core/stateManager.js";
 import { genId } from "../core/schemas.js";
 import { autoSelectSaoModeForActiveCard, isSaoChatMode } from "../core/features.js";
 import { markSaoNarrationDone, saoPendingNarration } from "./saoQuickBattle.js";
+import { consumeSaoQuickNarrationDelivery } from "../core/saoCombat/saoCombatNarration.js";
 
 // Marks the pending SAO quick battle events narrated when the generation that
 // carried the history block lands. The block was queued by
@@ -21,8 +22,10 @@ import { markSaoNarrationDone, saoPendingNarration } from "./saoQuickBattle.js";
 // during THIS generation — after the reply, the duty is complete.
 function markSaoNarratedFromQueue() {
     try {
-        // Only when the block actually rode this generation: the queued text
-        // was drained at prompt build; the journal still holds pending state.
+        // Only when SillyTavern accepted the actual prompt payload (native
+        // setter) or the legacy macro returned it. A disabled/failed injection
+        // must leave the journal pending for the next normal generation.
+        if (!consumeSaoQuickNarrationDelivery()) return [];
         const pending = saoPendingNarration();
         if (!pending) return [];
         return markSaoNarrationDone();
@@ -189,12 +192,12 @@ function shouldRunPostPass(chat, msg, messageId, parsed) {
         logDebug("postTurn: OOC exchange — no campaign state changes");
         return false;
     }
-    // In SAO Living World v8.2 mode, deterministic HUD parsing handles all state
-    // synchronization cleanly in <2ms with 0 extra LLM calls unless the user
-    // explicitly turns on supplementary LLM post-pass tracking.
-    if (isSaoChatMode() && !extension_settings[extensionName]?.sao_llm_postpass) {
+    // SAO Living World state updates are JavaScript-only. The card's explicit
+    // WORLD STATE / COMBAT / SKILL TREE blocks are parsed and reconciled below;
+    // never launch the manager's supplementary tracker LLM in SAO mode.
+    if (isSaoChatMode()) {
         saoRuntimeMetrics.llmCallsSkipped += 1;
-        logDebug("postTurn: SAO Living World deterministic HUD sync handles turn — supplementary LLM post-pass skipped");
+        logDebug("postTurn: SAO JavaScript HUD sync active — all Game Manager LLM post-passes are disabled");
         return false;
     }
     if ((stateManager.getData().saoCampaign?.active || isSaoChatMode()) && !parsed?.detected) {

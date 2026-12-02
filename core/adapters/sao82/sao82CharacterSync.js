@@ -11,6 +11,7 @@ import {
     syncPassivesFromTree,
 } from "../../saoSkillCatalog.js";
 import { isGenericPlayerAlias } from "./sao82Constants.js";
+import { writeSaoQuickRuntime } from "../../saoCombat/saoQuickRuntime.js";
 
 const CONDITION_TAG_RE = /^(?:v73|v82|sao)_condition$/i;
 const COMBAT_TAG_RE = /^(?:v73|v82|sao)_combat$/i;
@@ -372,6 +373,7 @@ export function syncWorldCharacters(data, world, options = {}) {
         return true;
     });
     if (player.statuses.length !== beforeLen) changed = true;
+    writeSaoQuickRuntime(player, { statuses: [] });
 
     // Also clear combat statuses on other party members when a peaceful WORLD STATE HUD arrives
     for (const ch of data.characters) {
@@ -379,6 +381,7 @@ export function syncWorldCharacters(data, world, options = {}) {
         const len = (ch.statuses || []).length;
         ch.statuses = (ch.statuses || []).filter(s => !COMBAT_TAG_RE.test(String(s?.saoSource || "")));
         if (ch.statuses.length !== len) changed = true;
+        writeSaoQuickRuntime(ch, { statuses: [] });
     }
 
     // Sync Loadout skills & cooldowns
@@ -564,6 +567,19 @@ export function syncCombatCharacters(data, combat, options = {}) {
             !COMBAT_TAG_RE.test(String(s?.saoSource || "")) || activeSet.has(normalizeNameKey(s?.name))
         );
         if (char.statuses.length !== before) changed = true;
+        const quickStatuses = (combat.statuses || []).filter(st => {
+            const ownerName = isGenericPlayerAlias(st.owner) ? player.name : st.owner;
+            const owner = normalizeNameKey(ownerName) === normalizeNameKey(player.name)
+                ? player
+                : findCharacterByName(data.characters, ownerName);
+            return owner?.id === char.id;
+        }).map(st => ({
+            name: st.name,
+            rounds: st.duration == null ? 0 : Math.max(0, Math.trunc(Number(st.duration) || 0)),
+            persistent: st.duration == null,
+            note: `Synchronized from SAO COMBAT HUD${st.duration == null ? " (until cleared)" : ` (${st.duration} round(s))`}`,
+        }));
+        writeSaoQuickRuntime(char, { statuses: quickStatuses });
     }
 
     return { changed, player, mappedParty };

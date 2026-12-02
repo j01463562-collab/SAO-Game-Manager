@@ -142,9 +142,12 @@ export function buildNarrationBlock(journal, { limit = 0 } = {}) {
         }
         if (enc.status !== "active" && enc.summary) {
             const bits = [];
-            if (enc.summary.xpGained) bits.push(`+${enc.summary.xpGained} XP`);
+            if (enc.summary.xpGained) {
+                bits.push(`+${enc.summary.xpGained} XP${enc.summary.xpApplied === false ? " recorded (progression disabled)" : " applied"}`);
+                if (enc.summary.levelsGained) bits.push(`level +${enc.summary.levelsGained} → Lv ${enc.summary.newLevel}`);
+            }
             if (enc.summary.colGained) bits.push(`¤ ${enc.summary.colGained}`);
-            if (enc.summary.drops?.length) bits.push(`drops: ${enc.summary.drops.join(", ")}`);
+            if (enc.summary.drops?.length) bits.push(`drops: ${enc.summary.drops.map(drop => typeof drop === "string" ? drop : `${drop.qty || 1}× ${drop.name || "item"}`).join(", ")}`);
             if (bits.length) lines.push(`  Outcome: ${enc.status} — ${bits.join(" · ")}`);
         }
     }
@@ -155,6 +158,12 @@ export function buildNarrationBlock(journal, { limit = 0 } = {}) {
 
 function eventLine(ev) {
     const who = ev.actor || ev.who || "?";
+    if (ev.action === "upkeep") {
+        const mpChange = Number.isFinite(ev.mpBefore) && Number.isFinite(ev.mpAfter)
+            ? ` · MP ${ev.mpBefore}→${ev.mpAfter}`
+            : "";
+        return `· End-of-round upkeep${mpChange}${ev.mpRegen ? ` · regen +${ev.mpRegen}${ev.guarded ? " (guarded)" : ""}` : ""}`;
+    }
     const skill = ev.skillName ? ` uses ${ev.skillName}${ev.rank ? ` r${ev.rank}` : ""}` : "";
     const tgt = ev.targetName ? ` → ${ev.targetName}` : "";
     const num = Number.isFinite(ev.damage) ? ` · ${ev.damage} dmg (${ev.hpBefore}→${ev.hpAfter} HP)` : "";
@@ -162,13 +171,12 @@ function eventLine(ev) {
     const pow = Number.isFinite(ev.pow) ? ` · Pow ${ev.pow}` : "";
     const cd = ev.cooldownApplied ? ` · CD ${ev.cooldownApplied}` : "";
     const mp = Number.isFinite(ev.mpSpent) ? ` · ${ev.mpSpent} MP` : "";
-    const st = ev.statusApplied ? ` · ${ev.statusApplied}` : "";
-    const up = ev.action === "upkeep" ? `round upkeep${ev.mpRegen ? ` (MP +${ev.mpRegen}${ev.guarded ? " guarded" : ""})` : ""}` : "";
-    const def = ev.defeated ? ` — ${ev.targetName || ev.actor} DEFEATED` : "";
+    const st = ev.statusApplied ? ` · status ${ev.statusApplied}` : "";
     const move = ev.move ? ` · ${ev.move}` : "";
     const note = ev.notes?.length ? ` (${ev.notes.join(", ")})` : "";
-    if (up) return `· ${up}`;
-    return `· ${who}${skill}${tgt}${move}${pow}${num}${heal}${mp}${cd}${st}${note}${def}`;
+    const detail = ev.detail ? ` · ${ev.detail}` : "";
+    const def = ev.defeated ? ` — ${ev.targetName || ev.actor} DEFEATED` : "";
+    return `· ${who}${skill}${tgt}${move}${pow}${num}${heal}${mp}${cd}${st}${note}${detail}${def}`;
 }
 
 // Round card model (ui/roundCard.js shape) for a quick round, so the DOM

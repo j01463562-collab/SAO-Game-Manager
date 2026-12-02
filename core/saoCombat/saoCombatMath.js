@@ -41,7 +41,7 @@ export function isDefeated(c) {
 }
 
 export function activeStatuses(c) {
-    return (c?.statuses || []).filter(s => Number(s.rounds ?? s.duration ?? 0) > 0);
+    return (c?.statuses || []).filter(s => s?.persistent === true || Number(s.rounds ?? s.duration ?? 0) > 0);
 }
 
 export function hasStatus(c, name) {
@@ -129,6 +129,7 @@ export function applyStatus(target, name, rounds, note = "") {
         target.statuses.push(entry);
     }
     entry.rounds = Math.max(0, Math.trunc(Number(rounds) || 0));
+    delete entry.persistent;
     entry.note = note || entry.note || "";
     return entry;
 }
@@ -141,9 +142,10 @@ export function removeStatus(target, name) {
 // Round-end upkeep for one combatant: tick status durations, clear expired.
 export function tickStatuses(c) {
     for (const s of (c?.statuses || [])) {
+        if (s.persistent === true) continue;
         if (Number.isFinite(Number(s.rounds))) s.rounds = Math.max(0, Math.trunc(Number(s.rounds) || 0) - 1);
     }
-    c.statuses = (c.statuses || []).filter(s => Number(s.rounds ?? 0) > 0);
+    c.statuses = (c.statuses || []).filter(s => s.persistent === true || Number(s.rounds ?? 0) > 0);
     return c;
 }
 

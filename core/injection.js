@@ -29,7 +29,7 @@ import { CHARACTER_CONTAINERS } from "./schemas.js";
 import { scenarioBriefInjection } from "./scenarioBrief.js";
 // SAO Quick Battle delayed narration (inject/saoQuickBattle.js owns the
 // module-level queue; a tiny indirection avoids a circular import).
-import { drainSaoQuickHistory, queueSaoQuickNarration } from "./saoCombat/saoCombatNarration.js";
+import { drainSaoQuickHistory, hasQueuedNarration, confirmSaoQuickNarrationDelivery } from "./saoCombat/saoCombatNarration.js";
 import { isSaoTree, effectivePower, saoXpToNext } from "./saoSkillCatalog.js";
 import { saoRuntimeMetrics } from "./adapters/sao82/index.js";
 
@@ -307,16 +307,25 @@ function buildTurnContext() {
 // Returns everything queued so far and drains the queue. In cache-first mode
 // the per-turn context (enemy state, one-shot readouts) is appended here
 // instead of in the low-priority block.
-export function consumeHigh() {
-    if (!enabled()) return "";
-    const turn = cacheFirst() ? buildTurnContext() : [];
-    // SAO Quick Battle delayed narration (Part VI): the pending action
-    // journal rides the same one-shot channel so the story model receives it
-    // on the next NORMAL generation, exactly once.
+export function consumeHigh({ deferSaoNarrationDelivery = false } = {}) {
+    const settings = gmSettings();
+    if (!settings.enabled) return "";
+    const genericInjectionEnabled = !!settings.feature_injection;
+    const highContainsSaoNarration = _pendingHigh.some(item => String(item).includes("[SAO QUICK BATTLE HISTORY"));
+    const hasSaoNarrationQueued = hasQueuedNarration() || highContainsSaoNarration;
+    // The already-resolved SAO battle journal is a required handoff to the
+    // story model, not optional generic context. Deliver it even when the user
+    // has disabled ordinary Game Manager context injection.
+    if (!genericInjectionEnabled && !hasSaoNarrationQueued) return "";
+    const turn = genericInjectionEnabled && cacheFirst() ? buildTurnContext() : [];
+    // SAO Quick Battle delayed narration: the pending action journal rides the
+    // same one-shot channel so the story model receives it on its next normal
+    // generation. No combat is resolved here.
     const saoNarration = drainSaoQuickHistory();
-    if (_pendingHigh.length === 0 && !turn.length && !saoNarration) return "";
-    const out = _pendingHigh.join("\n");
+    const out = (genericInjectionEnabled || highContainsSaoNarration) ? _pendingHigh.join("\n") : "";
+    // Never leave stale generic one-shot content to leak into a later turn.
     _pendingHigh = [];
+    if (_pendingHigh.length === 0 && !turn.length && !saoNarration && !out) return "";
     if (out) _lastHigh = out;
     const blocks = [];
     if (out) {
@@ -329,6 +338,12 @@ export function consumeHigh() {
         blocks.push(block("gamemaster_turn_context", "Background facts for this turn. Use them for consistency; don't recite them.", turn));
     }
     const result = blocks.join("\n");
+    // Legacy macro path: returning the history block to the prompt macro is
+    // the delivery handoff. Native injection defers acknowledgement until
+    // setExtensionPrompt confirms that both prompt slots were accepted.
+    if (!deferSaoNarrationDelivery && result.includes("[SAO QUICK BATTLE HISTORY")) {
+        confirmSaoQuickNarrationDelivery();
+    }
     saoRuntimeMetrics.lastInjectionChars = result.length;
     return result;
 }

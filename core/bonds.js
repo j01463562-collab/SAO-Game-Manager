@@ -180,6 +180,13 @@ export function stageOf(c) {
     return stageDef(c?.bond?.stage) ? c.bond.stage : "stranger";
 }
 
+// Human-readable relationship stage label used by the SAO relationships UI.
+// Accepts either the canonical stage key or a displayed stage name.
+export function stageLabel(stage) {
+    const key = stageDef(stage) ? stage : matchStage(stage);
+    return stageDef(key || "stranger")?.name || "Stranger";
+}
+
 // Whether any bar feeds this score at all (no romance weight = no Crush).
 export function axisAvailable(d, axis) {
     return bondDefs(d).some(x => (Number(x[AXIS_KEY[axis]]) || 0) > 0);

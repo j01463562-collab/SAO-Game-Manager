@@ -8,6 +8,8 @@ import { gmSettings, isSaoChatMode } from "../core/features.js";
 import { buildLowPriority, consumeHigh, queueHigh, queueLowOnce } from "../core/injection.js";
 import { saoRuntimeMetrics } from "../core/adapters/sao82/index.js";
 import { applyGameManagerPromptSlots } from "../core/prompt/nativePromptSlots.js";
+import { hasQueuedNarration } from "../core/saoCombat/saoCombatNarration.js";
+import { confirmSaoQuickNarrationDelivery } from "../core/saoCombat/saoCombatNarration.js";
 
 let _nativeSetterFailed = false;
 
@@ -16,7 +18,7 @@ export function nativeSaoPromptInjectionEnabled() {
     return !!(
         !_nativeSetterFailed &&
         settings.enabled &&
-        settings.feature_injection &&
+        (settings.feature_injection || hasQueuedNarration()) &&
         settings.sao_native_prompt_injection !== false &&
         typeof getContext()?.setExtensionPrompt === "function" &&
         isSaoChatMode()
@@ -72,7 +74,7 @@ export function syncNativePromptInjection(context = getContext()) {
 
     try {
         campaign = buildLowPriority();
-        turn = consumeHigh();
+        turn = consumeHigh({ deferSaoNarrationDelivery: true });
         const applied = applyGameManagerPromptSlots(context.setExtensionPrompt, {
             campaign,
             turn,
@@ -86,6 +88,7 @@ export function syncNativePromptInjection(context = getContext()) {
             return { applied: false, reason: "setExtensionPrompt_rejected" };
         }
         _nativeSetterFailed = false;
+        if (turn.includes("[SAO QUICK BATTLE HISTORY")) confirmSaoQuickNarrationDelivery();
         return {
             applied: true,
             campaignChars: campaign.length,

@@ -28,6 +28,8 @@ import { logDebug, gmNotify } from "../core/debug.js";
 import { captureSnapshot } from "../core/snapshots.js";
 import { registerAttachmentRestorer } from "../util/messageDom.js";
 import { resolveQuickRound } from "../core/saoCombat/saoQuickBattleDriver.js";
+import { progression } from "../core/progression.js";
+import { readSaoQuickRuntime, writeSaoQuickRuntime } from "../core/saoCombat/saoQuickRuntime.js";
 import { roundCardsFor, buildNarrationBlock, pendingNarration, markNarrated, ensureJournal } from "../core/saoCombat/saoQuickBattleJournal.js";
 import { queueSaoQuickNarration, drainSaoQuickHistory } from "../core/saoCombat/saoCombatNarration.js";
 import { roundCardsEl } from "../ui/roundCard.js";
@@ -74,7 +76,7 @@ function buildCombatState(data) {
         weaponPow: kitWeaponPow(player),
         skillTree: player.skillTree || { nodes: [] },
         cooldowns: liveCooldowns(player),
-        statuses: [],
+        statuses: readSaoQuickRuntime(player).statuses,
         inventory: (player.inventory || []).filter(i => Number(i.qty ?? 1) > 0),
         tookDamage: Number(hpRes?.value ?? 100) < Number(hpRes?.max ?? 100),
     };
@@ -87,7 +89,7 @@ function buildCombatState(data) {
             id: sheet.id, name: sheet.name,
             hp: Number(r?.value ?? 100), maxHp: Number(r?.max ?? 100),
             armor: 2, weapon: { name: member.weapon || "weapon", pow: 16 },
-            weaponPow: 16, statuses: [],
+            weaponPow: 16, statuses: readSaoQuickRuntime(sheet).statuses,
         } : null;
     }).filter(Boolean);
 
@@ -108,8 +110,11 @@ function buildCombatState(data) {
             kit: statTraits.kit || [],
             sizeClass: statTraits.sizeClass,
             xpReward: statTraits.xp,
+            drops: Array.isArray(e.drops) ? e.drops : (statTraits.drops || []),
             shared: !!e.saoSharedHp,
-            statuses: [],
+            statuses: readSaoQuickRuntime(e).statuses,
+            telegraph: readSaoQuickRuntime(e).telegraph,
+            defeatRecorded: !!e.saoDefeated || readSaoQuickRuntime(e).defeatRecorded,
             _sheet: e,
         };
     });
@@ -134,6 +139,7 @@ function traitsToStats(enemy) {
         else if (name === "size" || name === "size class") out.sizeClass = value;
         else if (name === "kit" || name === "moves") out.kit = parseKitLine(value);
         else if (name === "hp" && !out.hp) out.hp = Math.trunc(Number(value) || 0);
+        else if (name === "drop" || name === "drops" || name === "loot") out.drops = parseDropLine(value);
     }
     return out;
 }
@@ -144,6 +150,18 @@ function parseKitLine(value) {
         const m = /^(.+?)\s+Pow\s*(\d+)$/i.exec(part.trim());
         if (!m) return null;
         return { name: m[1].trim(), pow: Number(m[2]) };
+    }).filter(Boolean);
+}
+
+function parseDropLine(value) {
+    // Only explicitly listed enemy-sheet rewards are granted. No random or
+    // lore-inferred loot is invented by the quick engine.
+    return String(value || "").split(/[·,;]+/).map(part => {
+        const clean = part.trim();
+        if (!clean) return null;
+        const qty = /\s*[×x]\s*(\d+)\s*$/i.exec(clean);
+        const name = qty ? clean.slice(0, qty.index).trim() : clean;
+        return name ? { name, qty: qty ? Math.max(1, Number(qty[1])) : 1 } : null;
     }).filter(Boolean);
 }
 
@@ -190,31 +208,71 @@ function skillByName(name) {
 
 // Writes the resolved combatant values back onto GM sheets (the shared
 // campaign state — Part VIII: both modes write the same store once).
-function syncBack(combatState, data) {
+function syncBack(combatState, data, result = null) {
     const { player, _gmPlayerSheet: sheet } = combatState;
     const hpRes = sheetResource(sheet, /^(hp|health)/i);
     const mpRes = sheetResource(sheet, /^(mp|mana)/i);
     if (hpRes) { hpRes.value = Math.max(0, player.hp); if (player.maxHp && Number(hpRes.max) < player.maxHp) hpRes.max = player.maxHp; }
     if (mpRes) mpRes.value = Math.max(0, player.mp);
-    // cooldowns back onto sheet skills by node id
+    writeSaoQuickRuntime(sheet, player);
+
+    // Cooldowns are part of the same JavaScript-owned runtime transaction.
     for (const s of sheet?.skills || []) {
         const node = skillByName(s.name);
         if (node) s.cooldown_left = Math.max(0, Math.trunc(Number(player.cooldowns?.[node.id]) || 0));
     }
-    // foes
+
+    // Foe HP, defeated/active state, transient statuses and next-round
+    // telegraphs all persist. A defeated foe is removed from the active quick
+    // battle roster so its XP can never be counted again on a later round.
     for (const f of combatState.foes) {
-        const e = f._sheet;
-        if (!e) continue;
-        const r = sheetResource(e, /^(hp|health)/i);
-        if (r) r.value = Math.max(0, f.hp);
-        e.saoDefeated = f.hp <= 0;
+        const enemySheet = f._sheet;
+        if (!enemySheet) continue;
+        const resource = sheetResource(enemySheet, /^(hp|health)/i);
+        if (resource) resource.value = Math.max(0, f.hp);
+        const defeated = f.hp <= 0;
+        enemySheet.saoDefeated = defeated;
+        if (defeated) enemySheet.saoActive = false;
+        writeSaoQuickRuntime(enemySheet, f, { includeTelegraph: true });
     }
-    // party sheets
-    for (const a of combatState.party) {
-        const sheet = (data.characters || []).find(c => c.id === a.id);
-        const r = sheet ? sheetResource(sheet, /^(hp|health)/i) : null;
-        if (r) r.value = Math.max(0, a.hp);
+
+    // Party ally HP/status state is stored on their own sheet records.
+    for (const ally of combatState.party) {
+        const allySheet = (data.characters || []).find(c => c.id === ally.id);
+        const resource = allySheet ? sheetResource(allySheet, /^(hp|health)/i) : null;
+        if (resource) resource.value = Math.max(0, ally.hp);
+        if (allySheet) writeSaoQuickRuntime(allySheet, ally);
     }
+
+    // SAO XP and level growth are applied by the manager's deterministic
+    // progression code at victory time, never delegated to the story model.
+    const xp = Math.max(0, Math.trunc(Number(result?.outcome?.xp) || 0));
+    if (xp > 0 && sheet?.id) {
+        const award = progression.grantExp(sheet.id, xp);
+        const track = progression.trackOf(sheet);
+        result.outcome.xpApplied = !!award.applied;
+        result.outcome.levelsGained = Math.max(0, Math.trunc(Number(award.levels) || 0));
+        result.outcome.newLevel = track.level;
+        const journal = ensureJournal(data.saoCampaign);
+        const encounter = journal.find(entry => entry.encounterId === result.encounterId);
+        if (encounter?.summary) {
+            encounter.summary.xpApplied = !!award.applied;
+            encounter.summary.levelsGained = result.outcome.levelsGained;
+            encounter.summary.newLevel = track.level;
+        }
+        // The same quick-state object is now levelled for any following code
+        // in this turn; the next round will rebuild from the updated sheet.
+        player.level = track.level;
+    }
+    const drops = Array.isArray(result?.outcome?.drops) ? result.outcome.drops : [];
+    let appliedDropCount = 0;
+    for (const drop of drops) {
+        const name = typeof drop === "string" ? drop.trim() : String(drop?.name || "").trim();
+        const qty = typeof drop === "string" ? 1 : Math.max(1, Math.trunc(Number(drop?.qty) || 1));
+        if (!name) continue;
+        if (stateManager.addItem(sheet.id, { name, qty, description: String(drop?.description || "") })) appliedDropCount += qty;
+    }
+    if (result?.outcome) result.outcome.dropsApplied = appliedDropCount;
 }
 
 // ---------- the round flow ----------
@@ -244,7 +302,7 @@ export async function handleSaoQuickPreTurn() {
         // Sync the resolved values onto the shared GM sheets immediately so
         // the journal, the sheets and any later HUD readout agree (Part VIII:
         // quick battle updates the same campaign state exactly once).
-        syncBack(combatState, data);
+        syncBack(combatState, data, result);
         stateManager.persist();
     }
     _pendingSao = { ..._pendingSao, result };
@@ -334,7 +392,12 @@ function saoQuickReplyText(result, cards) {
         lines.push(`Round ${g.result}:`);
         for (const fx of g.effects || []) for (const it of fx.items || []) lines.push(`  ${fx.who}: ${it.who} — ${it.text}`);
     }
-    if (result.outcome?.xp) lines.push(`Victory: +${result.outcome.xp} XP${result.outcome.defeated?.length ? ` — defeated: ${result.outcome.defeated.join(", ")}` : ""}.`);
+    if (result.outcome?.xp) {
+        const xpText = result.outcome.xpApplied === false ? `+${result.outcome.xp} XP recorded (progression disabled)` : `+${result.outcome.xp} XP applied`;
+        const levelText = result.outcome.levelsGained ? `; reached Lv ${result.outcome.newLevel}` : "";
+        const lootText = result.outcome.drops?.length ? `; loot: ${result.outcome.drops.map(drop => typeof drop === "string" ? drop : `${drop.qty || 1}× ${drop.name}`).join(", ")}` : "";
+        lines.push(`Victory: ${xpText}${levelText}${lootText}${result.outcome.defeated?.length ? ` — defeated: ${result.outcome.defeated.join(", ")}` : ""}.`);
+    }
     if (result.outcome?.defeat) lines.push("Defeat: the party is down.");
     lines.push("(Narrate this history when the bolt is turned off — the actions above are already resolved.)");
     return lines.join("\n");

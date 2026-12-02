@@ -1,6 +1,6 @@
 // SAO Definitive Edition System, Diagnostics & Integration Settings View.
-// Exposes adapter detection, runtime parse/sync/injection telemetry, optional LLM gating,
-// manual history re-sync, and persistent state integrity validation.
+// Exposes adapter detection, runtime parse/sync/injection telemetry, JavaScript-only
+// combat/narration handoff status, manual history re-sync, and state integrity.
 
 import { extension_settings, getContext } from "../../../../extensions.js";
 import { saveSettingsDebounced } from "../../../../../script.js";
@@ -81,6 +81,9 @@ export function renderSaoSettingsDiag(container) {
     const toggleBox = $("<section>").addClass("gm_sao_campaign_section");
     toggleBox.append($("<div>").addClass("gm_section_header").append($("<b>").text("SAO Engine Behavior")));
     const toggles = $("<div>").addClass("gm_sao_campaign_section_body");
+    toggles.append($("<div>").addClass("gm_entry_meta").text(
+        "Combat, HP/MP, cooldowns, journal persistence, and HUD synchronization run in JavaScript. The Game Manager does not call an LLM for SAO pre-pass or post-pass tracking. The only model generation during ordinary play is SillyTavern's normal story response when you send a message or request battle narration."
+    ));
 
     const makeToggle = (key, label, hint, fallback = false) => {
         const cb = $("<input>").attr("type", "checkbox").prop("checked", s[key] ?? fallback);
@@ -88,7 +91,6 @@ export function renderSaoSettingsDiag(container) {
             s[key] = cb.prop("checked");
             saveSettingsDebounced();
             const domMap = {
-                sao_llm_postpass: "#gm_setting_sao_llm_postpass",
                 feature_sao_quick_battle: "#gm_setting_feat_sao_quick",
                 cache_first: "#gm_setting_cache_first",
                 feature_injection: "#gm_setting_feat_injection",
@@ -100,11 +102,10 @@ export function renderSaoSettingsDiag(container) {
     };
 
     toggles.append(
-        makeToggle("feature_sao_quick_battle", "SAO Quick Battle bolt (deterministic Cardinal combat)", "Enables the lightning bolt button for deterministic Quick Battle rounds.", true),
-        makeToggle("feature_injection", "Compact State Injection", "Injects compact <sao_turn_state> and <sao_campaign_state> blocks.", true),
+        makeToggle("feature_sao_quick_battle", "SAO Quick Battle bolt (JavaScript Cardinal combat)", "Enables the lightning bolt button for deterministic Quick Battle rounds.", true),
+        makeToggle("feature_injection", "Compact State Injection", "Injects compact campaign/turn state. A queued Quick Battle history is still delivered for narration even when ordinary context injection is off.", true),
         makeToggle("sao_native_prompt_injection", "Native SillyTavern Prompt Injection (recommended)", "Uses SillyTavern's setExtensionPrompt API automatically; no Prompt Manager macros are required. Turn this off only when using the two legacy macros in your preset.", true),
         makeToggle("cache_first", "Cache-First Prompt Split", "Keeps stable campaign baseline in low-priority and live turn state in high-priority.", true),
-        makeToggle("sao_llm_postpass", "Supplementary LLM Post-Pass in SAO Mode (default OFF)", "Normally skipped because the deterministic v8.2 parser updates all state with zero extra API calls.", false),
     );
     toggleBox.append(toggles);
     wrap.append(toggleBox);

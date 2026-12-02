@@ -302,6 +302,22 @@ test("narration block lists pending events in order with hard rules", () => {
     assert.match(block, /SAO QUICK BATTLE HISTORY — ALREADY RESOLVED/);
     assert.match(block, /DO NOT: reroll/);
     assert.match(block, /Sonic Leap/);
+    assert.match(block, /End-of-round upkeep/);
+    assert.match(block, /MP \d+→\d+/);
+});
+
+test("narration history retains enemy skips, telegraphs and detailed resolution notes", () => {
+    const journal = ensureJournal({});
+    const enc = beginEncounter(journal);
+    commitRound(enc, 1, [
+        { actor: "Ruin Kobold", action: "enemy_skip", detail: "Ruin Kobold cannot act (stunned)." },
+        { actor: "Illfang", action: "tell", detail: "Illfang telegraphs Nodachi sweep (Pow 52) for next round." },
+        { actor: "Kirito", action: "skill", skillName: "Sonic Leap", detail: "Pow 24 − Armor 2 → 22", damage: 22, hpBefore: 50, hpAfter: 28 },
+    ]);
+    const block = buildNarrationBlock(journal);
+    assert.match(block, /cannot act \(stunned\)/);
+    assert.match(block, /telegraphs Nodachi sweep \(Pow 52\)/);
+    assert.match(block, /Pow 24 − Armor 2 → 22/);
 });
 
 test("markNarrated consumes pending events; re-narration gets nothing", () => {
