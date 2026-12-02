@@ -5423,3 +5423,18 @@ body > #gm_spawn_chip {
     font-size: 10px;
     line-height: 1.4;
 }
+
+/* ---- SAO Quick Battle panel (ui/saoCampaignView.js) ---- */
+.gm_sao_qb .gm_section_header b { color: #5eeaff; text-shadow: 0 0 8px rgba(94, 234, 255, .35); }
+.gm_sao_qb_buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 6px; }
+.gm_sao_qb_buttons .menu_button:disabled { opacity: .45; cursor: not-allowed; }
+.gm_sao_campaign_chip.mode { border-color: rgba(255, 215, 94, .55); color: #ffd75e; text-shadow: 0 0 8px rgba(255, 215, 94, .4); }
+.gm_sao_campaign_chip.branch { border-color: rgba(255, 106, 61, .55); color: #ff6a3d; }
+.gm_sao_qb_history { color: #cfe8ff; }
+
+/* The SAO bolt (inject/saoQuickBattle.js) reads as the Aincrad lightning:
+   cyan idle, gold when the quick battle mode is live. */
+#gm_sao_quick_battle { color: #5eeaff; }
+#gm_sao_quick_battle:hover { color: #8feaff; }
+#gm_sao_quick_battle.gm_quick_on { color: #ffd75e; text-shadow: 0 0 10px rgba(255, 215, 94, .6); }
+.gm_sao_quick_reply { border-left: 3px solid #5eeaff; padding-left: 8px; }

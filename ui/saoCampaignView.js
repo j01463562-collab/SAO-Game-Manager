@@ -6,6 +6,11 @@ import { stateManager } from "../core/stateManager.js";
 import { progression } from "../core/progression.js";
 import { isSaoTree, saoXpToNext } from "../core/saoSkillCatalog.js";
 import { getManagerChatStore } from "../core/chatStorage.js";
+import { gmSettings, getQuickBattle, setQuickBattle } from "../core/features.js";
+import {
+    ensureJournal, activeEncounter, pendingNarration, journalStatusLine,
+} from "../core/saoCombat/saoQuickBattleJournal.js";
+import { narrateCompletedBattle, queueSaoHistoryForNarration } from "../inject/saoQuickBattle.js";
 
 function line(label, value) {
     if (value === null || value === undefined || String(value).trim() === "") return null;
@@ -129,6 +134,68 @@ export function renderSaoCampaign(container) {
         const threadRows = campaign.openThreads.map(thread => line("Open thread", thread));
         const threadSection = section(`Open threads · ${campaign.openThreads.length}`, threadRows);
         if (threadSection) wrap.append(threadSection);
+    }
+
+    // ---- SAO Quick Battle panel (Part VII visibility requirements) ----
+    const qbFeature = !!gmSettings().feature_sao_quick_battle;
+    const journal = campaign ? ensureJournal(campaign) : null;
+    const enc = journal ? activeEncounter(journal) : null;
+    const pending = journal ? pendingNarration(journal) : [];
+    if (qbFeature) {
+        const qbBox = $("<section>").addClass("gm_sao_campaign_section gm_sao_qb");
+        qbBox.append($("<div>").addClass("gm_section_header").append($("<b>").text("SAO Quick Battle")));
+
+        const modeChip = $("<div>").addClass("gm_sao_campaign_chips");
+        const boltOn = getQuickBattle();
+        modeChip.append(
+            $("<span>").addClass(`gm_sao_campaign_chip ${boltOn ? "mode" : ""}`)
+                .text(boltOn ? "SAO QUICK BATTLE (bolt ON)" : "NORMAL NARRATED COMBAT (bolt OFF)"),
+        );
+        if (enc) modeChip.append($("<span>").addClass("gm_sao_campaign_chip").text(`Encounter ${enc.encounterId} · round ${enc.rounds}${enc.status !== "active" ? ` · ${enc.status}` : ""}`));
+        if (pending.length) modeChip.append($("<span>").addClass("gm_sao_campaign_chip branch").text(`${pending.length} battle(s) awaiting narration`));
+        if (journal && journalStatusLine(journal)) {
+            const liveFoes = (data.enemies || []).filter(e => e.saoActive !== false && !e.saoDefeated).length;
+            modeChip.append($("<span>").addClass("gm_sao_campaign_chip").text(`${liveFoes} live foe(s)`));
+        }
+        qbBox.append(modeChip);
+
+        const btnRow = $("<div>").addClass("gm_sao_qb_buttons");
+        const narrateBtn = $("<button>").addClass("menu_button gm_small_btn").text("Narrate Completed Battle")
+            .attr("title", "Narrates the completed quick battle(s) through the story model — the committed action history is injected; no combat is re-run and no user message is inserted.");
+        narrateBtn.on("click", async () => {
+            narrateBtn.prop("disabled", true).text("Narrating…");
+            try { await narrateCompletedBattle(); } finally { narrateBtn.prop("disabled", false).text("Narrate Completed Battle"); }
+        });
+        if (!pending.length) narrateBtn.prop("disabled", true).attr("title", "No completed quick battle is waiting for narration.");
+        const viewBtn = $("<button>").addClass("menu_button gm_small_btn").text("View Action History")
+            .attr("title", "Opens the campaign log with the quick battle action journal.");
+        viewBtn.on("click", () => {
+            const lines = [];
+            for (const e of journal || []) {
+                lines.push(`— ${e.encounterId}${e.location ? ` at ${e.location}` : ""} · ${e.rounds} round(s) · ${e.status} · narration ${e.narrationStatus}`);
+                for (const ev of e.events) lines.push(`  R${ev.round}: ${ev.actor || "?"}${ev.skillName ? ` uses ${ev.skillName}` : ""}${ev.targetName ? ` → ${ev.targetName}` : ""}${Number.isFinite(ev.damage) ? ` · ${ev.damage} dmg (${ev.hpBefore}→${ev.hpAfter})` : ""}${Number.isFinite(ev.healing) ? ` · heals ${ev.healing}` : ""}${ev.defeated ? " — DEFEATED" : ""}`);
+            }
+            const text = lines.length ? lines.join("\n") : "No quick battle history yet.";
+            const win = $("<div>").addClass("gm_modal_overlay").css({ position: "fixed", inset: 0, background: "rgba(0,0,0,.6)", zIndex: 9999, display: "flex", alignItems: "center", justifyContent: "center" });
+            const box = $("<div>").addClass("gm_sao_qb_history").css({ background: "var(--SmartThemeBlurTintColor, #111)", border: "1px solid #5eeaff55", borderRadius: 8, maxWidth: "min(680px, 90vw)", maxHeight: "70vh", overflow: "auto", padding: 16, whiteSpace: "pre-wrap", fontFamily: "monospace", fontSize: 12 });
+            box.text(text);
+            const close = $("<button>").addClass("menu_button").text("Close").css({ marginTop: 8 });
+            win.append($("<div>").append(box, close));
+            close.on("click", () => win.remove());
+            win.on("click", (ev) => { if (ev.target === win[0]) win.remove(); });
+            $("body").append(win);
+        });
+        const returnBtn = $("<button>").addClass("menu_button gm_small_btn").text("Return to Normal Narration")
+            .attr("title", "Turns the bolt off: the story model resumes full narrated combat; the pending quick battle history narrates first.");
+        returnBtn.on("click", () => {
+            if (setQuickBattle(false)) narrateBtn.prop("disabled", true);
+        });
+        btnRow.append(narrateBtn, viewBtn, returnBtn);
+        qbBox.append(btnRow);
+        const hint = $("<div>").addClass("gm_sao_campaign_note")
+            .text("Bolt ON: actions resolve mechanically (damage, MP, cooldowns, enemy turns) and are journaled. Bolt OFF: the next message narrates the recorded history through the story model, then normal SAO combat resumes. Rounds resolve exactly once.");
+        qbBox.append(hint);
+        wrap.append(qbBox);
     }
 
     const saveRow = $("<div>").addClass("gm_sao_campaign_save_row");

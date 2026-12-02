@@ -24,6 +24,7 @@ import { stateManager } from "../core/stateManager.js";
 import { skillTree } from "../core/skillTree.js";
 import { restoreLastDeleted, noteChat } from "../core/snapshots.js";
 import { handlePreTurn, setPendingAction } from "../core/triggerWatcher.js";
+import { markSaoQuickAction, handleSaoQuickPreTurn, queueSaoHistoryForNarration } from "./saoQuickBattle.js";
 import { clearHigh, clearLow } from "../core/injection.js";
 
 export function initPreTurn() {
@@ -48,6 +49,9 @@ export function initPreTurn() {
             if (msg?.is_user) {
                 const text = String(msg.mes ?? "");
                 setPendingAction(text);
+                // SAO Quick Battle (inject/saoQuickBattle.js): capture the
+                // action for the dedicated SAO round resolver.
+                markSaoQuickAction(mesId, text);
                 const spent = skillTree.spendByCommand(text);
                 if (spent) {
                     gmNotify(
@@ -77,6 +81,17 @@ export function initPreTurn() {
                 return;
             }
             await handlePreTurn(String(type));
+            // SAO Quick Battle pre-turn (inject/saoQuickBattle.js): when a
+            // pending SAO action exists, the round resolves here (before
+            // prompt assembly) and the interceptor cancels the story call.
+            // A fresh action in SAO mode with the bolt OFF instead queues
+            // any pending quick battle history for THIS generation (the
+            // journal narrates alongside the player's new message).
+            if (await handleSaoQuickPreTurn()) {
+                // round resolved — nothing more to inject this turn
+            } else if (String(type) === "normal") {
+                queueSaoHistoryForNarration();
+            }
         } catch (e) {
             console.error("[Game Manager] pre-turn failed:", e);
         }

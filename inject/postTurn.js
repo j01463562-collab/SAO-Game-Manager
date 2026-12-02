@@ -12,6 +12,24 @@ import { parseSaoV73Message, syncStateFromV73 } from "../core/saoV73Parser.js";
 import { stateManager, playerLabel } from "../core/stateManager.js";
 import { genId } from "../core/schemas.js";
 import { autoSelectSaoModeForActiveCard } from "../core/features.js";
+import { markSaoNarrationDone, saoPendingNarration } from "./saoQuickBattle.js";
+
+// Marks the pending SAO quick battle events narrated when the generation that
+// carried the history block lands. The block was queued by
+// narrateCompletedBattle (or the bolt-off turn) and drained by consumeHigh
+// during THIS generation — after the reply, the duty is complete.
+function markSaoNarratedFromQueue() {
+    try {
+        // Only when the block actually rode this generation: the queued text
+        // was drained at prompt build; the journal still holds pending state.
+        const pending = saoPendingNarration();
+        if (!pending) return [];
+        return markSaoNarrationDone();
+    } catch (e) {
+        console.error("[SAO Game Manager] narration marking failed:", e);
+        return [];
+    }
+}
 
 const MIN_REPLY_CHARS = 100;
 
@@ -209,6 +227,19 @@ export function initPostTurn() {
 
             // Quick battle replies already committed their mechanical effects.
             if (msg.gm_quick && Number(msg.swipe_id ?? 0) === Number(msg.gm_quick.swipe ?? 0)) return;
+            // SAO quick battle replies likewise carry no narration duty.
+            if (msg.gm_sao_quick && Number(msg.swipe_id ?? 0) === Number(msg.gm_sao_quick.swipe ?? 0)) return;
+
+            // SAO Quick Battle delayed narration (Part VI): when the pending
+            // journal was injected into THIS generation (the block was queued
+            // and drained for it), the model just narrated the history — mark
+            // those events narrated exactly once, after the reply lands.
+            const narratedIds = markSaoNarratedFromQueue();
+            if (narratedIds.length) {
+                gmNotify(`Quick battle history narrated (${narratedIds.length} encounter${narratedIds.length === 1 ? "" : "s"}).`, "success");
+                stateManager.persist();
+                stateManager.emitChange("sao_quick_narrated");
+            }
 
             const parsed = parseSaoV73Message(msg.mes);
             if (parsed.detected) captureSnapshot(id);

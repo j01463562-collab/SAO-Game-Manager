@@ -24,6 +24,9 @@ import { bondConfig, bondStoryParts, isPlayerSheet } from "./bonds.js";
 import { clockInjectionText, scheduleInjectionLines, planInjectionLines, nameTag, chronoGuideText } from "./chrono.js";
 import { CHARACTER_CONTAINERS } from "./schemas.js";
 import { scenarioBriefInjection } from "./scenarioBrief.js";
+// SAO Quick Battle delayed narration (inject/saoQuickBattle.js owns the
+// module-level queue; a tiny indirection avoids a circular import).
+import { drainSaoQuickHistory, queueSaoQuickNarration } from "./saoCombatNarration.js";
 import { isSaoTree, effectivePower, saoXpToNext } from "./saoSkillCatalog.js";
 
 let _pendingHigh = [];
@@ -303,13 +306,20 @@ function buildTurnContext() {
 export function consumeHigh() {
     if (!enabled()) return "";
     const turn = cacheFirst() ? buildTurnContext() : [];
-    if (_pendingHigh.length === 0 && !turn.length) return "";
+    // SAO Quick Battle delayed narration (Part VI): the pending action
+    // journal rides the same one-shot channel so the story model receives it
+    // on the next NORMAL generation, exactly once.
+    const saoNarration = drainSaoQuickHistory();
+    if (_pendingHigh.length === 0 && !turn.length && !saoNarration) return "";
     const out = _pendingHigh.join("\n");
     _pendingHigh = [];
     if (out) _lastHigh = out;
     const blocks = [];
     if (out) {
         blocks.push(block("gamemaster_result", "Outcomes the game system just resolved. Narrate them as they are, in prose: never quote numbers or tags, never add actions or results not shown here.", [out]));
+    }
+    if (saoNarration) {
+        blocks.push(saoNarration);
     }
     if (turn.length) {
         blocks.push(block("gamemaster_turn_context", "Background facts for this turn. Use them for consistency; don't recite them.", turn));

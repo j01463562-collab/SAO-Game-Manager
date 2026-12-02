@@ -36,6 +36,7 @@ const CHECKBOXES = {
     feature_skill_suggest: "gm_setting_feat_skill_suggest",
     feature_progression: "gm_setting_feat_progression",
     feature_skill_tree: "gm_setting_feat_skill_tree",
+    feature_sao_quick_battle: "gm_setting_feat_sao_quick",
     feature_combat: "gm_setting_feat_combat",
     feature_ally_ai: "gm_setting_feat_ally_ai",
     feature_death: "gm_setting_feat_death",
@@ -120,6 +121,7 @@ export const defaultSettings = {
     feature_skill_suggest: true,  // Pre-pass suggests a tracked skill that fits the action (high-priority narration hint).
     feature_progression: true,    // EXP/levels/skill points (per-scenario curve, <grant_exp> tool tag).
     feature_skill_tree: true,     // Per-character skill trees (LLM-generated segments, unlocked with skill points).
+    feature_sao_quick_battle: true, // SAO Quick Battle: dedicated Cardinal-engine bolt for SAO Living World chats (inject/saoQuickBattle.js). Generic combat stays off in SAO mode.
     feature_combat: true,         // Combat rounds: opposition + oracle + seeded dice, effects committed before the story runs (core/contest/).
     feature_ally_ai: true,        // Uncommanded party members act in combat rounds (decided by the pre-pass; Legacy: the ALLY AI call).
     combat_legacy: false,         // Legacy combat pipeline (ally AI + enemy AI + clash resolver; the tracker reads damage from the narration). Transition only.
