@@ -18,7 +18,12 @@
 
 import { getContext } from "../../../../extensions.js";
 import { getStEventTypes } from "../core/stCompat.js";
-import { saveChatConditional } from "../../../../../script.js";
+import * as __stScript from "../../../../../script.js";
+// Hardened: a missing named export (saveChatConditional) on older
+// SillyTavern builds used to fail this module's import — and with it the
+// generate interceptor chain. Resolve it lazily instead.
+const saveChatConditional = __stScript.saveChatConditional
+    ?? (async () => { /* best-effort no-op fallback */ });
 import { getMessageTimeStamp } from "../../../../RossAscends-mods.js";
 import { gmSettings, getQuickBattle, setQuickBattle, hasChat } from "../core/features.js";
 import { stateManager } from "../core/stateManager.js";

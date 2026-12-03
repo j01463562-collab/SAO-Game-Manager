@@ -20,7 +20,12 @@
 
 import { getContext } from "../../../../extensions.js";
 import { getStEventTypes } from "../core/stCompat.js";
-import { saveChatConditional } from "../../../../../script.js";
+import * as __stScript from "../../../../../script.js";
+// Hardened: saveChatConditional is missing on some SillyTavern builds; a
+// failed named import here would kill the entire SAO Quick Battle module
+// (the bolt would toggle but never intercept). Resolve it lazily instead.
+const saveChatConditional = __stScript.saveChatConditional
+    ?? (async () => { /* best-effort no-op fallback */ });
 import { getMessageTimeStamp } from "../../../../RossAscends-mods.js";
 import { gmSettings, getQuickBattle, setQuickBattle, getChatMode } from "../core/features.js";
 import { stateManager, playerLabel } from "../core/stateManager.js";
@@ -513,6 +518,7 @@ export function initSaoQuickBattle() {
     stateManager.onChange(() => renderSaoButton());
     document.addEventListener("gm:inputbar", () => renderSaoButton());
     renderSaoButton();
+    console.info("[SAO Game Manager] SAO Quick Battle hook initialized (bolt will resolve rounds in JS when armed).");
 }
 
 function renderSaoQuickCards(mesEl, msg) {

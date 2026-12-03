@@ -22,6 +22,15 @@ export function registerUiStartup(context, initialize, domReadyFallback) {
 
     if (eventSource && eventName) {
         eventSource.on(eventName, runOnce);
+        // Safety net: if the host never emits APP_INITIALIZED/APP_READY for a
+        // late listener (older SillyTavern builds), fall back to a timer so
+        // the extension — and with it the Quick Battle hooks — still boots.
+        setTimeout(() => {
+            if (!started) {
+                console.warn(`[Game Manager] ${eventName} never fired; starting via timeout fallback.`);
+                runOnce();
+            }
+        }, 8000);
         return { mode: eventName === eventTypes.APP_INITIALIZED ? "APP_INITIALIZED" : "APP_READY", runOnce };
     }
 

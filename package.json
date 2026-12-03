@@ -1,6 +1,6 @@
 {
     "name": "sao-game-manager",
-    "version": "2.1.5",
+    "version": "2.1.6",
     "description": "SAO Game Manager Definitive Edition \u2014 SillyTavern persistent world-state ledger, SAO Living World v8.2.0 HUD adapter, Cardinal Quick Battle engine, and Quest/Cast/History suite.",
     "type": "module",
     "main": "server.js",

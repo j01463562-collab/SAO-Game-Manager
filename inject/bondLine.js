@@ -18,7 +18,14 @@
 // counter don't show the line.
 
 import { getContext } from "../../../../extensions.js";
-import { system_message_types } from "../../../../../script.js";
+import * as __stScript from "../../../../../script.js";
+// Hardened: some SillyTavern builds do not export system_message_types from
+// script.js. A missing named export used to fail this module's import — and
+// with it the WHOLE generate interceptor chain (inject/interceptor.js imports
+// this file), silently disabling Quick Battle interception. Resolve it lazily
+// so the combat path can never be taken down by the bonds view.
+const system_message_types = __stScript.system_message_types
+    ?? { NARRATOR: 2, ...(__stScript.system_message_types || {}) };
 import { gmSettings } from "../core/features.js";
 import { logDebug } from "../core/debug.js";
 import { stateManager, playerNames } from "../core/stateManager.js";
