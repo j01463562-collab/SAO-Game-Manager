@@ -283,9 +283,11 @@ function buildTurnContext() {
     if (s.feature_enemies && visibleEnemies.length) {
         const lines = visibleEnemies.map(e => {
             const res = (e.resources || []).map(r => `${r.name} ${r.value}/${resolveResourceMax(e, r)}`).join(", ");
+            const armAttr = (e.attributes || []).find(a => /^armor$/i.test(String(a?.name || "")));
+            const armorStr = armAttr != null && armAttr.value !== undefined ? `Armor ${armAttr.value}` : "";
             const st = (e.statuses || []).map(x => x.name).join(", ");
             const tag = nameTag(e.name, "enemy");
-            return `<${tag}>${txt([res, st].filter(Boolean).join("; ") || "present")}</${tag}>`;
+            return `<${tag}>${txt([res, armorStr, st].filter(Boolean).join("; ") || "present")}</${tag}>`;
         });
         parts.push(block("enemies", "Active enemies in the scene.", lines));
     }
@@ -453,6 +455,11 @@ function saoCampaignBlock(d) {
     if (c.modes?.length) lines.push(`Modes: ${c.modes.join(" · ")}`);
     if (c.mirror) lines.push(`Mirror: ${c.mirror}`);
     if (c.divergence) lines.push(`Divergence: ${c.divergence}`);
+    if (Number.isFinite(Number(c.activeFloor))) {
+        const unlocked = Array.isArray(c.unlockedFloors) && c.unlockedFloors.length ? c.unlockedFloors.join(",") : "1";
+        const cleared = Array.isArray(c.floorBossesCleared) && c.floorBossesCleared.length ? c.floorBossesCleared.join(",") : "none";
+        lines.push(`Cardinal Gates: Active Floor ${c.activeFloor} | Unlocked [${unlocked}] | Bosses cleared [${cleared}]`);
+    }
     if (c.identity?.name) {
         const id = c.identity;
         const sheet = (d.characters || []).find(ch => String(ch.name || "").toLowerCase() === String(id.name || "").toLowerCase());

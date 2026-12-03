@@ -467,23 +467,48 @@ function parseCombatFoesLine(line) {
         let hp = null;
         let hpMax = null;
         let armor = null;
+        let spawnId = null;
+        let bars = null;
+        let currentBar = null;
+        let phase = null;
+        let isBoss = false;
 
         const cleanInner = stripBarGlyphs(inner);
         const lvM = cleanInner.match(/\bLv\s+(\d+)/i);
         if (lvM) level = Number(lvM[1]);
-        const armorM = cleanInner.match(/\b(?:Armor|Def)\s+(\d+)/i);
+        const armorM = cleanInner.match(/\b(?:Armor|Arm|Def)\s+(\d+)/i);
         if (armorM) armor = Number(armorM[1]);
+        const spawnM = (inner + " " + name).match(/@([a-z0-9_-]+)/i);
+        if (spawnM) spawnId = spawnM[1];
+        const barM = cleanInner.match(/\bBar\s+(\d+)\s*\/\s*(\d+)/i);
+        if (barM) {
+            currentBar = Number(barM[1]);
+            bars = Number(barM[2]);
+            isBoss = true;
+        }
+        const phaseM = cleanInner.match(/\bPhase\s+(\d+)/i);
+        if (phaseM) {
+            phase = Number(phaseM[1]);
+            isBoss = true;
+        }
+        if (/\bBoss\b/i.test(cleanInner)) isBoss = true;
+
         const frac = parseHpFraction(cleanInner);
         if (frac) {
             hp = frac.value;
             hpMax = frac.max;
         }
 
-        const foeObj = { name: baseName, level, hp, hpMax };
+        const displayBase = baseName.replace(/\s*\[@[a-z0-9_-]+\]\s*/gi, "").trim() || baseName;
+        const foeObj = { name: displayBase, level, hp, hpMax };
         if (armor != null) foeObj.armor = armor;
+        if (spawnId) foeObj.spawnId = spawnId;
+        if (bars != null) { foeObj.bars = bars; foeObj.currentBar = currentBar; }
+        if (phase != null) foeObj.phase = phase;
+        if (isBoss) foeObj.isBoss = true;
         if (count > 1) {
             for (let i = 0; i < count; i++) {
-                foes.push({ ...foeObj, name: `${baseName} ${letterSuffix(i)}` });
+                foes.push({ ...foeObj, name: `${displayBase} ${letterSuffix(i)}` });
             }
         } else {
             foes.push(foeObj);

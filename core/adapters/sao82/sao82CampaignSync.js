@@ -44,6 +44,11 @@ export function ensureSaoCampaignShape(data) {
     sc.currencyUnit = sc.currencyUnit || "col";
     sc.activeWalletKey = sc.activeWalletKey || "MAIN:SAO";
     if (!Array.isArray(sc.quickBattleJournal)) sc.quickBattleJournal = [];
+    if (!Number.isFinite(Number(sc.activeFloor)) || Number(sc.activeFloor) < 1) sc.activeFloor = 1;
+    if (!Array.isArray(sc.unlockedFloors) || sc.unlockedFloors.length === 0) sc.unlockedFloors = [1];
+    if (!Array.isArray(sc.floorBossesCleared)) sc.floorBossesCleared = [];
+    if (!sc.treeMode) sc.treeMode = "unified72";
+    if (typeof sc.lastLaDrop !== "string") sc.lastLaDrop = "";
 
     data.quests = Array.isArray(data.quests) ? data.quests : [];
     data.relationships = Array.isArray(data.relationships) ? data.relationships : [];
@@ -212,7 +217,22 @@ export function syncWorldCampaign(data, world, playerName, options = {}) {
 
     if (!sc.active) { sc.active = true; changed = true; }
     if (world.day) assign("day", world.day);
-    if (world.location) assign("location", world.location);
+    if (world.location) {
+        assign("location", world.location);
+        const floorText = `${world.location.floorOrRegion || ""} ${world.location.raw || ""}`;
+        const fm = floorText.match(/\bFloor\s+(\d{1,3})\b/i);
+        if (fm) {
+            const flNum = Math.max(1, Math.min(100, Number(fm[1])));
+            if (sc.activeFloor !== flNum) {
+                sc.activeFloor = flNum;
+                changed = true;
+            }
+            if (!sc.unlockedFloors.includes(flNum)) {
+                sc.unlockedFloors = [...new Set([...sc.unlockedFloors, 1, flNum])].sort((a, b) => a - b);
+                changed = true;
+            }
+        }
+    }
     if (world.era) {
         const meta = SAO82_ERA_CODES[String(world.era.code || "").toUpperCase()];
         const mergedEra = {

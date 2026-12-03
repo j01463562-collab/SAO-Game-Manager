@@ -110,14 +110,32 @@ export function syncCombatEnemies(data, combat, options = {}) {
             }
         }
         if (foe.armor != null) {
+            const explicitArmor = Math.max(0, Math.trunc(Number(foe.armor) || 0));
             const armorAttr = (enemy.attributes || []).find(a => normalizeNameKey(a?.name) === "armor");
             if (armorAttr) {
-                if (armorAttr.value !== foe.armor) { armorAttr.value = foe.armor; changed = true; }
+                if (armorAttr.value !== explicitArmor) { armorAttr.value = explicitArmor; changed = true; }
             } else {
                 enemy.attributes = enemy.attributes || [];
-                enemy.attributes.push({ id: makeId(), name: "Armor", value: foe.armor });
+                enemy.attributes.push({ id: makeId(), name: "Armor", value: explicitArmor });
                 changed = true;
             }
+        }
+        if (foe.spawnId && enemy.saoSpawnId !== foe.spawnId) {
+            enemy.saoSpawnId = foe.spawnId;
+            changed = true;
+        }
+        if (foe.isBoss && enemy.saoBoss !== true) {
+            enemy.saoBoss = true;
+            changed = true;
+        }
+        if (foe.bars != null && enemy.saoBars !== foe.bars) {
+            enemy.saoBars = foe.bars;
+            enemy.saoCurrentBar = foe.currentBar ?? foe.bars;
+            changed = true;
+        }
+        if (foe.phase != null && enemy.saoPhase !== foe.phase) {
+            enemy.saoPhase = foe.phase;
+            changed = true;
         }
 
         // Legacy merged sheets from pre-2.2.0 chats: drop the pool trait so

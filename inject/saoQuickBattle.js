@@ -87,27 +87,41 @@ function buildCombatState(data) {
         tookDamage: Number(hpRes?.value ?? 100) < Number(hpRes?.max ?? 100),
     };
 
-    // Party allies from the campaign's active party line with their own sheets.
-    const party = (campaign.activeParty || []).map(member => {
+    // Party allies from the campaign's party line with their own independent stats.
+    const rawParty = Array.isArray(campaign.party) && campaign.party.length ? campaign.party : (campaign.activeParty || []);
+    const party = rawParty.map(member => {
         const sheet = chars.find(c => String(c.name || "").toLowerCase() === String(member.name || "").toLowerCase());
-        const r = sheet ? sheetResource(sheet, /^(hp|health)/i) : null;
-        return sheet ? {
+        if (!sheet) return null;
+        const r = sheetResource(sheet, /^(hp|health)/i);
+        const allyLv = Math.max(1, Math.trunc(Number(sheet.progression?.level ?? member.level ?? 1) || 1));
+        const allyWeaponTier = Math.max(0, Math.trunc(Number(sheet.weaponTier ?? member.weaponTier ?? 1)));
+        const allyPow = Math.max(1, Math.trunc(Number(sheet.weaponPow ?? member.weaponPow ?? (10 + allyWeaponTier * 6 + Math.floor(allyLv * 1.4)))));
+        return {
             id: sheet.id, name: sheet.name,
+            level: allyLv,
+            aiRole: sheet.aiRole || member.aiRole || member.role || "striker",
+            weaponTier: allyWeaponTier,
+            armorTier: Math.max(0, Math.trunc(Number(sheet.armorTier ?? member.armorTier ?? 2))),
             hp: Number(r?.value ?? 100), maxHp: Number(r?.max ?? 100),
-            armor: 2, weapon: { name: member.weapon || "weapon", pow: 16 },
-            weaponPow: 16, statuses: readSaoQuickRuntime(sheet).statuses,
-        } : null;
+            armor: Math.max(0, Math.trunc(Number(sheet.armorTier ?? member.armorTier ?? 2))),
+            weapon: { name: member.weapon || "weapon", pow: allyPow },
+            weaponPow: allyPow,
+            statuses: readSaoQuickRuntime(sheet).statuses,
+        };
     }).filter(Boolean);
 
-    // Enemies: saoActive sheets are the live foes; the HUD's Foes line holds
-    // current HP. Armor/dmg/kit come from the sheet's synced [STAT] traits
-    // when present, else the card's monster-tier defaults for its level.
+    // Enemies: saoActive sheets are the live foes; preserve explicit Armor: 0
+    // synced in either enemy.attributes or enemy.traits before falling back.
     const foes = (data.enemies || []).filter(e => e.saoActive !== false).map(e => {
         const hp = sheetResource(e, /^(hp|health)/i);
         const lvl = Math.max(1, Math.trunc(Number(e.progression?.level) || combatant.level || 1));
         const statTraits = traitsToStats(e);
         return {
             id: e.id, name: e.name,
+            spawnId: e.saoSpawnId || undefined,
+            isBoss: !!e.saoBoss,
+            floor: e.saoFloor || campaign.activeFloor || 1,
+            phase: e.saoPhase || 1,
             hp: Number(hp?.value ?? statTraits.hp ?? 60), maxHp: Number(hp?.max ?? statTraits.hp ?? 60),
             level: lvl,
             armor: statTraits.armor ?? tierArmor(lvl),
@@ -117,8 +131,6 @@ function buildCombatState(data) {
             sizeClass: statTraits.sizeClass,
             xpReward: statTraits.xp,
             drops: Array.isArray(e.drops) ? e.drops : (statTraits.drops || []),
-            // v2.2.0: foes are never merged anymore; legacy merged sheets
-            // from old chats still carry saoGroupCount and act per member.
             shared: !!e.saoSharedHp,
             groupCount: Math.max(1, Math.trunc(Number(e.saoGroupCount ?? e.groupCount) || 1)),
             statuses: readSaoQuickRuntime(e).statuses,
@@ -131,14 +143,20 @@ function buildCombatState(data) {
     return { player: combatant, party, foes, saoCampaign: campaign, _gmData: data, _gmPlayerSheet: player };
 }
 
-// [STAT]-style traits synced by the parser onto enemy sheets become the
-// combat engine's numbers. Accepts "Armor 2", "DMG 24-30", "XP 120".
+// [STAT]-style traits and attributes synced by the parser onto enemy sheets
+// become the combat engine's numbers. Accepts "Armor 0" in attributes OR traits.
 function traitsToStats(enemy) {
     const out = {};
+    for (const a of enemy?.attributes || []) {
+        const name = String(a?.name || "").toLowerCase();
+        if (name === "armor" && a.value != null) {
+            out.armor = Math.max(0, Math.trunc(Number(a.value) || 0));
+        }
+    }
     for (const t of enemy?.traits || []) {
         const name = String(t?.name || "").toLowerCase();
         const value = String(t?.value ?? "");
-        if (name === "armor") out.armor = Math.trunc(Number(value) || 0);
+        if (name === "armor") out.armor = Math.max(0, Math.trunc(Number(value) || 0));
         else if (name === "dmg" || name === "damage") {
             const range = /(\d+)\s*-\s*(\d+)/.exec(value);
             if (range) { out.dmgMin = Number(range[1]); out.dmgMax = Number(range[2]); out.dmg = Math.round((Number(range[1]) + Number(range[2])) / 2); }

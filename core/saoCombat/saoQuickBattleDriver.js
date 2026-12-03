@@ -22,6 +22,7 @@ import {
     completeEncounter, buildNarrationBlock, pendingNarration,
 } from "./saoQuickBattleJournal.js";
 import { getSaoNode } from "../saoSkillCatalog.js";
+import { unlockNextFloorOnBossClear } from "../saoCardinalRegistry.js";
 
 function liveFoes(state) {
     return (state.foes || []).filter(f => !isDefeated(f));
@@ -133,19 +134,68 @@ export function resolveQuickRound(state, rawAction, opts = {}) {
         }
     }
 
-    // ---- ally simple attacks (basic strikes only; never invented kits) ----
+    // ---- ally independent AI actions (scaled by own level/tier/aiRole; never player-mirrored) ----
     for (const ally of (state.party || [])) {
         if (isDefeated(ally) || hasStatus(ally, "STUN") || hasStatus(ally, "BIND")) continue;
-        const weaponPow = clampNum(ally.weaponPow ?? ally.weapon?.pow ?? 10, 1, 999);
-        const foe = liveFoes(state)[0];
-        if (!foe) break;
-        const d = computeDamage(weaponPow, foe, {});
+        const aiRole = String(ally.aiRole || "").toLowerCase();
+        const pool = [player, ...(state.party || [])].filter(c => c && !isDefeated(c));
+
+        if (aiRole === "adviser") {
+            const lowest = pool.reduce((lo, c) => (combatantHp(c) / Math.max(1, c.maxHp ?? 100)) < (combatantHp(lo) / Math.max(1, lo.maxHp ?? 100)) ? c : lo, pool[0]);
+            if (lowest) {
+                const r = applyHeal(lowest, 4 + Math.floor((ally.level || 1) / 3));
+                if (typeof lowest.mp === "number" && typeof lowest.maxMp === "number") {
+                    lowest.mp = Math.min(lowest.maxMp, lowest.mp + 2);
+                }
+                events.push({
+                    actor: ally.name, action: "ally", skillName: "Cardinal Scan & Assist",
+                    targetId: lowest.id, targetName: lowest.name, hpBefore: r.before, hpAfter: r.after,
+                    healing: r.healed, detail: `${ally.name} analyzes weak points (+${r.healed} HP / +2 MP to ${lowest.name})`,
+                });
+            }
+            continue;
+        }
+
+        if (aiRole === "healer") {
+            const hurt = pool
+                .filter(c => combatantHp(c) < (c.maxHp ?? 100) * 0.55)
+                .sort((a, b) => (combatantHp(a) / Math.max(1, a.maxHp ?? 100)) - (combatantHp(b) / Math.max(1, b.maxHp ?? 100)))[0];
+            if (hurt) {
+                const healAmt = 14 + (ally.level || 1) * 3;
+                const r = applyHeal(hurt, healAmt);
+                events.push({
+                    actor: ally.name, action: "ally", skillName: "Field Healing",
+                    targetId: hurt.id, targetName: hurt.name, hpBefore: r.before, hpAfter: r.after,
+                    healing: r.healed, detail: `${ally.name} heals ${hurt.name} +${r.healed} HP`,
+                });
+                continue;
+            }
+        }
+
+        if (aiRole === "tank" && pool.some(c => c !== ally && combatantHp(c) < (c.maxHp ?? 100) * 0.65) && !hasStatus(ally, "PROVOKE")) {
+            applyStatus(ally, "PROVOKE", 1, "Ally tank aggro");
+            applyStatus(ally, "GUARD", 1, "Tank stance");
+        }
+
+        const liveList = liveFoes(state);
+        if (!liveList.length) break;
+        const foe = aiRole === "sniper"
+            ? [...liveList].sort((a, b) => (b.armor ?? 0) - (a.armor ?? 0))[0]
+            : liveList[0];
+
+        const basePow = ally.weaponPow ?? ally.weapon?.pow ?? (10 + (ally.weaponTier || 1) * 6 + Math.floor((ally.level || 1) * 1.4));
+        const weaponPow = clampNum(
+            aiRole === "scout" && (foe.armor ?? 0) === 0 ? Math.round(basePow * 1.2) : basePow,
+            1, 999
+        );
+        const pierce = aiRole === "sniper";
+        const d = computeDamage(weaponPow, foe, { pierce });
         const applied = applyDamage(foe, d.dealt);
         events.push({
-            actor: ally.name, action: "ally", skillName: "Weapon strike",
+            actor: ally.name, action: "ally", skillName: aiRole === "sniper" ? "Precision Shot" : "Weapon strike",
             targetId: foe.id, targetName: foe.name, hpBefore: applied.before,
             hpAfter: applied.after, damage: applied.amount, pow: weaponPow,
-            detail: `Pow ${weaponPow} − Armor ${d.armor} → ${d.dealt}`, defeated: applied.after <= 0,
+            detail: `Pow ${weaponPow}${pierce ? " (pierce)" : ""} − Armor ${d.armor} → ${d.dealt}`, defeated: applied.after <= 0,
         });
         if (isDefeated(foe) && !foe.defeatRecorded) { foe.defeatRecorded = true; newlyDefeated.push(foe); }
     }
@@ -191,13 +241,28 @@ export function resolveQuickRound(state, rawAction, opts = {}) {
         // Last Attack rule: killer's side takes full XP — the player's party
         // dealt the final blow in a quick round, so full XP is awarded.
         const drops = newlyDefeated.flatMap(f => Array.isArray(f.drops) ? f.drops : []);
+        const defeatedBoss = newlyDefeated.find(f => f.isBoss || f.saoBoss);
+        let unlockedFloor = null;
+        let laDrop = null;
+        if (defeatedBoss && state.saoCampaign) {
+            const bossFloor = Math.max(1, Math.min(100, Math.trunc(Number(defeatedBoss.floor ?? state.saoCampaign.activeFloor ?? 1))));
+            const gateRes = unlockNextFloorOnBossClear(bossFloor, state.saoCampaign.unlockedFloors, state.saoCampaign.floorBossesCleared);
+            state.saoCampaign.unlockedFloors = gateRes.unlockedFloors;
+            state.saoCampaign.floorBossesCleared = gateRes.floorBossesCleared;
+            unlockedFloor = gateRes.newlyUnlockedFloor;
+            if (defeatedBoss.laDrop) {
+                laDrop = defeatedBoss.laDrop;
+                state.saoCampaign.lastLaDrop = laDrop;
+                drops.push({ name: laDrop, qty: 1, description: `Floor ${bossFloor} Last Attack Relic` });
+            }
+        }
         completeEncounter(encounter, { outcome: "complete", xp, drops });
         // The card's defeated list covers the whole encounter: foes killed
         // in earlier rounds plus this round's kills. pendingXp was paid out
         // here, so clear it — it must not be granted twice.
         const allDefeated = (state.foes || []).filter(f => isDefeated(f)).map(f => f.name);
         if (state.saoCampaign.pendingXp) state.saoCampaign.pendingXp = 0;
-        outcome = { xp, defeated: allDefeated, drops };
+        outcome = { xp, defeated: allDefeated, drops, unlockedFloor, laDrop };
     } else if (isDefeated(player) && (state.party || []).every(a => isDefeated(a))) {
         // Party down: the encounter ends in defeat, but XP already earned
         // from this encounter's kills must not vanish — carry it forward so

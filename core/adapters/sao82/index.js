@@ -135,6 +135,7 @@ export function buildPortableCampaignSave(data) {
         `Era: ${sc.era?.code || "Unknown"} — Lane: ${sc.era?.lane || "MAIN"} — Branch: ${sc.era?.branch || "canon baseline"}`,
         sc.day ? `Clock: Day ${sc.day.day ?? "?"}${sc.day.date ? ` · ${sc.day.date}` : ""}${sc.day.time ? ` | ${sc.day.time} ${sc.day.clock || ""}` : ""}` : "Clock: Unrecorded",
         `Location: ${sc.location?.raw || "Unknown"}`,
+        `Cardinal Gates: Floor ${sc.activeFloor ?? 1} · Unlocked [${(sc.unlockedFloors || [1]).join(", ")}] · Bosses Cleared [${(sc.floorBossesCleared || []).join(", ") || "None"}] · Tree ${sc.treeMode || "unified72"}`,
         `Modes: ${sc.modes?.length ? sc.modes.join(" · ") : "Standard"}`,
         player
             ? `Player: ${player.name} | Lv ${player.progression?.level ?? 1} · XP ${player.progression?.exp ?? 0} · SP ${player.progression?.skill_points ?? 0} | HP ${hp ? `${hp.value}/${hp.max}` : "?"} · MP ${mp ? `${mp.value}/${mp.max}` : "?"}`

@@ -74,10 +74,16 @@ export function conditionalPow(node, attacker, target, basePow) {
 }
 
 // Skill pierce/armor-ignoring set (Luminous Lance, Piercing Round, Sniper's
-// Eye, Hecate Shot, Flashing Penetrator...).
+// Eye, Hecate Shot, Flashing Penetrator, Piercing Lance...).
 export function skillIgnoresArmor(node) {
-    return /Pierce|ignores armor/i.test(String(node?.summary || "")) || /ignores armor/i.test(String(node?.description || ""));
+    return /Pierce|ignores armor|ignores half/i.test(String(node?.summary || "")) || /ignores armor|ignores half/i.test(String(node?.description || ""));
 }
+
+const SUPPORT_ONLY_NODES = new Set([
+    "A21", "A31", "A41", "A32", "A42", "A22",
+    "H11", "H22", "M32",
+    "B21", "B31", "B41", "B22", "B42",
+]);
 
 // Full player skill resolution against validated targets. Returns the events
 // to journal (one per target hit) and mutates combatants.
@@ -87,9 +93,9 @@ export function resolveSkillUse(state, player, intent, targets) {
     let basePow = effectivePower(node, rank) + masteryBonus(player, node);
     const events = [];
 
-    // Heal/support skills never go through the damage path: their targets are
-    // allies (or the whole party), not foes. Pay MP/CD, then resolve support.
-    if (node.type === "heal" || ["A21", "A31", "A41", "A32", "A42", "A22", "H11", "H22", "M32"].includes(node.id)) {
+    // Heal/support/stance skills never go through the damage path: their targets are
+    // allies (or self/party), not foes. Pay MP/CD, then resolve support.
+    if (node.type === "heal" || SUPPORT_ONLY_NODES.has(node.id)) {
         player.mp = Math.max(0, (player.mp ?? 0) - node.mpCost);
         if (node.cooldown > 0) player.cooldowns = { ...(player.cooldowns || {}), [node.id]: node.cooldown };
         resolveSupportNode(state, player, node, events, intent);
@@ -132,7 +138,7 @@ export function resolveSkillUse(state, player, intent, targets) {
         });
         // On-hit status riders (documented per-skill).
         const rider = {
-            M12: ["BIND", 1], M22: ["SLOW", 1], H32: ["STUN", 1], H22: ["BLIND", 1], G32: ["INTERRUPT", 1],
+            M12: ["BIND", 1], M22: ["SLOW", 1], H32: ["STUN", 1], H22: ["BLIND", 1], G32: ["INTERRUPT", 1], B12: ["STUN", 1], D42: ["OPEN", 1],
         }[node.id];
         if (rider && !isDefeated(target)) {
             applyStatus(target, rider[0], rider[1], `${node.name} rider`);
@@ -145,7 +151,7 @@ export function resolveSkillUse(state, player, intent, targets) {
     return { events };
 }
 
-// Support/stance/heal nodes with no damage roll.
+// Support/stance/heal nodes with no damage roll (plus stance riders after D31).
 export function resolveSupportNode(state, player, node, events, intent) {
     const allies = (state?.party || []).filter(a => a.id !== player.id);
     const push = (ev) => events.push(ev);
@@ -153,6 +159,12 @@ export function resolveSupportNode(state, player, node, events, intent) {
         case "H11": applyStatus(player, "HIDDEN", 2, "Hiding stance"); push({ actor: player.name, action: "stance", skillName: node.name, detail: "Hiding: next attack CRITS" }); break;
         case "H22": for (const f of liveFoes(state)) applyStatus(f, "BLIND", 1, "Smoke Screen"); push({ actor: player.name, action: "skill", skillName: node.name, detail: "BLIND every foe 1 round" }); break;
         case "M32": for (const a of [player, ...allies]) applyStatus(a, "MIRROR", 1, "Moonlight Mirror ward"); push({ actor: player.name, action: "skill", skillName: node.name, detail: "Allies take half damage 1 round" }); break;
+        case "B21": applyStatus(player, "PARRY", 1, "Parry Timing stance"); for (const f of liveFoes(state)) applyStatus(f, "STAGGER", 1, "Parry window"); push({ actor: player.name, action: "stance", skillName: node.name, detail: "Parry Timing: deflect stance + STAGGER" }); break;
+        case "B31": applyStatus(player, "GUARD", 1, "Iron Guard"); player.guardThisRound = true; push({ actor: player.name, action: "stance", skillName: node.name, detail: "Iron Guard: halves incoming damage 1 round" }); break;
+        case "B41": applyStatus(player, "IMMORTAL", 1, "Immortal Object"); push({ actor: player.name, action: "stance", skillName: node.name, detail: "Immortal Object: negates next lethal hit" }); break;
+        case "B22": applyStatus(player, "PROVOKE", 2, "Aggro lock"); push({ actor: player.name, action: "stance", skillName: node.name, detail: "Provoke: draws enemy focus for 2 rounds" }); break;
+        case "B42": for (const a of [player, ...allies]) applyStatus(a, "WARD", 1, "Aegis Wall barrier"); push({ actor: player.name, action: "skill", skillName: node.name, detail: "Aegis Wall: party takes half damage 1 round" }); break;
+        case "D31": applyStatus(player, "GUARD", 1, "Cross Block"); player.guardThisRound = true; break;
         case "A22": if (intent.allyTarget) { applyStatus(intent.allyTarget, "SHARPEN", 3, "+8 Pow"); push({ actor: player.name, action: "skill", skillName: node.name, targetName: intent.allyTarget.name, statusApplied: "SHARPEN 3rd", detail: "+8 Pow for 3 rounds" }); } break;
         case "A42": for (const a of [player, ...allies]) { const r = applyHeal(a, 40, { cleanse: true }); applyStatus(a, "PANACEA", 1, "halve damage"); push({ actor: player.name, action: "heal", skillName: node.name, targetId: a.id, targetName: a.name, hpBefore: r.before, hpAfter: r.after, healing: r.healed }); } break;
         case "A32": if (intent.allyTarget) { const r = applyHeal(intent.allyTarget, 30, { cleanse: true }); push({ actor: player.name, action: "heal", skillName: node.name, targetId: intent.allyTarget.id, targetName: intent.allyTarget.name, hpBefore: r.before, hpAfter: r.after, healing: r.healed }); } break;
@@ -173,13 +185,21 @@ function liveFoes(state) {
     return (state?.foes || []).filter(f => !isDefeated(f));
 }
 
-// Basic weapon strike: Pow = weapon Pow (+mastery if sword/gun family).
+// Basic weapon strike: Pow = weapon Pow (+mastery for sword/rapier/dual/heavy/gun family).
 export function resolveStrike(state, player, target, rng = Math.random) {
     if (!target || isDefeated(target)) return { events: [], error: "No live target." };
     let pow = clampInt(player?.weaponPow ?? player?.weapon?.pow ?? 10, 1, 999);
     const w = String(player?.weapon?.name || player?.weaponName || "").toLowerCase();
-    if (/sword|blade|rapier/.test(w)) pow += masteryBonus(player, { branch: "sword", type: "active" });
-    if (/gun|rifle|pistol/.test(w)) pow += masteryBonus(player, { branch: "gun", type: "active" });
+    if (/rapier|fleuret|estoc/.test(w)) {
+        pow += masteryBonus(player, { branch: "rapier", type: "active" }) || masteryBonus(player, { branch: "sword", type: "active" });
+    } else if (/dual|twin/.test(w)) {
+        pow += masteryBonus(player, { branch: "dual", type: "active" }) || masteryBonus(player, { branch: "sword", type: "active" });
+    } else if (/axe|spear|halberd|lance|greatsword|mace|hammer/.test(w)) {
+        pow += masteryBonus(player, { branch: "heavy", type: "active" });
+    } else if (/sword|blade|katana/.test(w)) {
+        pow += masteryBonus(player, { branch: "sword", type: "active" });
+    }
+    if (/gun|rifle|pistol|sniper|hecate/.test(w)) pow += masteryBonus(player, { branch: "gun", type: "active" });
     // Attack roll (v2.1.9): crit chance / accuracy / glancing blows.
     // A HIDDEN attacker auto-crits (sneak attack); crt points add +1% each.
     const hidden = hasStatus(player, "HIDDEN");
@@ -254,29 +274,63 @@ export function resolveEnemyTurn(state, enemy, rng = Math.random) {
         move = "attack";
     }
     const guard = hasStatus(target, "GUARD");
+    const parry = hasStatus(target, "PARRY");
+    const immortal = hasStatus(target, "IMMORTAL");
+    // Boss Phase 2 Overdrive: when Boss enters Phase 2 (<50% HP or final bars), +30% DMG.
+    if (enemy.isBoss && enemy.maxHp > 0 && combatantHp(enemy) <= Math.ceil(enemy.maxHp * 0.5)) {
+        enemy.phase = 2;
+    }
+    if (enemy.isBoss && enemy.phase >= 2) {
+        pow = Math.round(pow * 1.3);
+    }
+
     const crt = clampInt(enemy?.crt, 0, 90);
     const roll = rollAttackTier(rng, "enemy", { crit: crt / 100 });
-    if (!roll.hit) {
+    if (!roll.hit || parry) {
+        if (parry) removeStatus(target, "PARRY");
         return {
             events: [{
                 actor: enemy.name, action: "enemy", move, targetId: target.id, targetName: target.name,
                 hpBefore: combatantHp(target), hpAfter: combatantHp(target), damage: 0, pow,
                 miss: true, crit: false, glance: false,
-                detail: `${move} on ${target.name} — ${target.name} dodges!`,
+                detail: parry
+                    ? `${move} on ${target.name} — PARRIED cleanly!`
+                    : `${move} on ${target.name} — ${target.name} dodges!`,
                 defeated: false,
             }],
             telegraphed: telegraph ? telegraph.name : null,
         };
     }
     const d = computeDamage(pow, target, { guard, crit: roll.crit, glance: roll.glance });
-    const applied = applyDamage(target, d.dealt);
+    let finalDealt = d.dealt;
+    // B11 Weapon Defense passive further softens guarded hits (+10%/+20%/+30%)
+    if (guard && target?.skillTree?.nodes) {
+        const b11 = target.skillTree.nodes.find(n => n.id === "B11");
+        const b11Rank = Math.max(0, Math.trunc(Number(b11?.rank) || 0));
+        if (b11Rank > 0) {
+            finalDealt = Math.max(1, Math.round(finalDealt * (1 - 0.1 * Math.min(3, b11Rank))));
+        }
+    }
+    if (immortal && finalDealt >= combatantHp(target)) {
+        removeStatus(target, "IMMORTAL");
+        return {
+            events: [{
+                actor: enemy.name, action: "enemy", move, targetId: target.id, targetName: target.name,
+                hpBefore: combatantHp(target), hpAfter: combatantHp(target), damage: 0, pow,
+                detail: `${move} on ${target.name} — IMMORTAL OBJECT negates the lethal blow!`,
+                defeated: false,
+            }],
+            telegraphed: telegraph ? telegraph.name : null,
+        };
+    }
+    const applied = applyDamage(target, finalDealt);
     const tag = roll.crit ? "CRIT ×2! " : roll.glance ? "glancing (half) · " : "";
     return {
         events: [{
             actor: enemy.name, action: "enemy", move, targetId: target.id, targetName: target.name,
             hpBefore: applied.before, hpAfter: applied.after, damage: applied.amount, pow,
             crit: roll.crit, glance: roll.glance,
-            detail: `${move} on ${target.name}: ${tag}Pow ${pow}${roll.crit ? " ×2 crit" : roll.glance ? " halved (glance)" : ""} − ${d.armor} Armor${guard ? " · guarded (halved)" : ""} → ${d.dealt}`,
+            detail: `${move} on ${target.name}: ${tag}Pow ${pow}${enemy.isBoss && enemy.phase >= 2 ? " (Phase 2)" : ""}${roll.crit ? " ×2 crit" : roll.glance ? " halved (glance)" : ""} − ${d.armor} Armor${guard ? " · guarded" : ""} → ${applied.amount}`,
             defeated: applied.after <= 0,
         }],
         telegraphed: telegraph ? telegraph.name : null,
