@@ -431,3 +431,24 @@ test("parser handles party defend, guard, potion, strike phrasing", () => {
     assert.equal(parseSaoAction("Strike at the kobold").kind, "strike");
     assert.equal(parseSaoAction("What a lovely day").kind, "dialogue");
 });
+
+// 2.1.8: natural RP phrasings with a subject prefix must parse as strikes,
+// and ordinary non-combat roleplay must stay dialogue (no round consumed).
+test("parser accepts natural first-person attack phrasings", () => {
+    assert.equal(parseSaoAction("I attack the kobold with my sword").kind, "strike");
+    assert.equal(parseSaoAction("I swing my sword at the kobold").kind, "strike");
+    assert.equal(parseSaoAction("I'll attack the sentinel now").kind, "strike");
+    assert.equal(parseSaoAction("I charge toward the goblins").kind, "strike");
+    assert.equal(parseSaoAction("I slash at the Ruin Kobold Sentinel A.").kind, "strike");
+    assert.equal(parseSaoAction("I attack the kobold with my sword").target, "kobold");
+    assert.equal(parseSaoAction("I swing my sword at the kobold").target, "kobold");
+    assert.equal(parseSaoAction("I'll attack the sentinel now").target, "sentinel");
+    assert.equal(parseSaoAction("I stab my dagger at the goblin").target, "goblin");
+});
+
+test("parser keeps ordinary roleplay as dialogue (never consumes a round)", () => {
+    assert.equal(parseSaoAction("I greet the shopkeeper warmly").kind, "dialogue");
+    assert.equal(parseSaoAction("I head to the market to buy a new sword").kind, "dialogue");
+    assert.equal(parseSaoAction("I say hello to the blacksmith").kind, "dialogue");
+    assert.equal(parseSaoAction("We should rest here for the night").kind, "dialogue");
+});

@@ -5593,3 +5593,39 @@ body > #gm_spawn_chip {
 .gm_sao_audit_ok { color: #58d68d; font-weight: 600; font-size: 12px; }
 .gm_sao_audit_warn { color: #fbbf24; font-weight: 600; font-size: 12px; }
 
+
+/* ---------- SAO Target Button (enemy picker by the send bar) ---------- */
+#gm_sao_target_pick { color: #ff8fae; }
+#gm_sao_target_pick:hover { color: #ffb3c6; }
+.gm_sao_target_menu {
+    position: absolute;
+    z-index: 100000;
+    min-width: 220px;
+    max-width: 320px;
+    max-height: 300px;
+    overflow-y: auto;
+    background: var(--SmartThemeBlurTintColor, #14181f);
+    color: var(--SmartThemeBodyColor, #eee);
+    border: 1px solid rgba(255, 143, 174, .5);
+    border-radius: 8px;
+    box-shadow: 0 6px 24px rgba(0, 0, 0, .55);
+    padding: 6px;
+    font-size: 0.95em;
+}
+.gm_sao_target_menu_title {
+    font-weight: 600;
+    color: #ff8fae;
+    padding: 4px 8px 6px;
+    border-bottom: 1px solid rgba(255, 143, 174, .25);
+    margin-bottom: 4px;
+}
+.gm_sao_target_item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+}
+.gm_sao_target_item:hover { background: rgba(255, 143, 174, .16); }
+.gm_sao_target_item span { flex: 1; }

@@ -38,6 +38,7 @@ import { readSaoQuickRuntime, writeSaoQuickRuntime } from "../core/saoCombat/sao
 import { roundCardsFor, buildNarrationBlock, pendingNarration, markNarrated, ensureJournal } from "../core/saoCombat/saoQuickBattleJournal.js";
 import { queueSaoQuickNarration, drainSaoQuickHistory } from "../core/saoCombat/saoCombatNarration.js";
 import { roundCardsEl } from "../ui/roundCard.js";
+import { combatantHp } from "../core/saoCombat/saoCombatMath.js";
 
 // SAO quick battle is on when: the extension is enabled, the chat runs the
 // SAO Living World mode, the feature flag is on, and the chat's bolt is on.
@@ -551,10 +552,12 @@ export function initSaoQuickBattle() {
     if (eventTypes?.CHAT_CHANGED) st.eventSource.on(eventTypes.CHAT_CHANGED, () => {
         _pendingSao = null;
         renderSaoButton();
+        renderSaoTargetButton();
     });
-    stateManager.onChange(() => renderSaoButton());
-    document.addEventListener("gm:inputbar", () => renderSaoButton());
+    stateManager.onChange(() => { renderSaoButton(); renderSaoTargetButton(); });
+    document.addEventListener("gm:inputbar", () => { renderSaoButton(); renderSaoTargetButton(); });
     renderSaoButton();
+    renderSaoTargetButton();
     console.info("[SAO Game Manager] SAO Quick Battle hook initialized (bolt will resolve rounds in JS when armed).");
 }
 
@@ -583,3 +586,116 @@ function renderSaoQuickCards(mesEl, msg) {
 
 // Exported for tests of the bridging layer.
 export const __internals = { buildCombatState, syncBack, tierArmor, tierDmg, parseKitLine, traitsToStats };
+
+// ---------- TARGET BUTTON (enemy picker by the send bar) ----------
+// A crosshair next to the bolt: lists the Game Manager's live enemies
+// (the same sheets the quick-battle engine fights). Clicking a foe
+// completes the pending command in the send bar — if the bar holds a
+// skill command ("Use Sonic Leap [S21] — ") it appends the target;
+// if it's empty it writes "Strike against <foe>"; if it already ends
+// with a target clause, the new target replaces it.
+function liveEnemyList() {
+    const d = stateManager.getData();
+    return (d.enemies || [])
+        .filter(e => e.saoActive !== false && combatantHp(e) > 0)
+        .map(e => ({ id: e.id, name: String(e.name || "Unnamed").trim() }));
+}
+
+function renderSaoTargetButton() {
+    let btn = document.getElementById("gm_sao_target_pick");
+    const s = gmSettings();
+    const saoChat = getChatMode() === "sao_living_world";
+    const show = !!(s.enabled && s.feature_sao_quick_battle && saoChat && s.ui_quick_button !== false);
+    const foes = liveEnemyList();
+    if (!btn) {
+        const send = document.getElementById("send_but");
+        if (!send) return;
+        const bolt = document.getElementById("gm_sao_quick_battle");
+        btn = document.createElement("div");
+        btn.id = "gm_sao_target_pick";
+        btn.className = "fa-solid fa-crosshairs interactable";
+        btn.tabIndex = 0;
+        btn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            toggleSaoTargetMenu();
+        });
+        // insert right after the bolt so the pair reads [bolt][crosshair]
+        if (bolt && bolt.nextSibling) send.parentNode.insertBefore(btn, bolt.nextSibling);
+        else if (bolt) send.parentNode.insertBefore(btn, bolt.nextSibling);
+        else send.before(btn);
+    }
+    const useful = show && foes.length > 0;
+    btn.style.display = useful ? "" : "none";
+    btn.title = foes.length
+        ? `Pick a target (${foes.length} live foe${foes.length === 1 ? "" : "s"}) — appends it to the command in the send bar`
+        : "No live enemies — the HUD Foes line is empty";
+}
+
+function toggleSaoTargetMenu() {
+    const existing = document.getElementById("gm_sao_target_menu");
+    if (existing) { existing.remove(); return; }
+    const foes = liveEnemyList();
+    if (!foes.length) { gmNotify("Quick Battle: no live enemies to target.", "warning"); return; }
+    const btn = document.getElementById("gm_sao_target_pick");
+    if (!btn) return;
+    const menu = document.createElement("div");
+    menu.id = "gm_sao_target_menu";
+    menu.className = "gm_sao_target_menu";
+    const title = document.createElement("div");
+    title.className = "gm_sao_target_menu_title";
+    title.textContent = "Choose target";
+    menu.appendChild(title);
+    for (const f of foes) {
+        const row = document.createElement("div");
+        row.className = "gm_sao_target_item";
+        const nameSpan = document.createElement("span");
+        nameSpan.textContent = f.name;
+        row.appendChild(nameSpan);
+        row.addEventListener("click", () => {
+            appendSaoTargetToInput(f.name);
+            menu.remove();
+        });
+        menu.appendChild(row);
+    }
+    const st = getContext();
+    const rect = btn.getBoundingClientRect();
+    document.body.appendChild(menu);
+    // position under the button, aligned right like other ST poppers
+    const w = menu.offsetWidth || 220;
+    menu.style.left = `${Math.max(8, rect.right - w + window.scrollX)}px`;
+    menu.style.top = `${rect.bottom + 6 + window.scrollY}px`;
+    // close on outside click
+    setTimeout(() => {
+        const closer = (ev) => {
+            if (!menu.contains(ev.target) && ev.target !== btn) {
+                menu.remove();
+                document.removeEventListener("click", closer);
+            }
+        };
+        document.addEventListener("click", closer);
+    }, 0);
+}
+
+// Completes the pending command in the send bar with the chosen foe.
+//  "Use Sonic Leap [S21] — "  -> "Use Sonic Leap [S21] — Ruin Kobold Sentinel A"
+//  ""                          -> "Strike against Ruin Kobold Sentinel A"
+//  "I attack the kobold"       -> "I attack the Ruin Kobold Sentinel A" (replace clause)
+function appendSaoTargetToInput(name) {
+    const ta = document.getElementById("send_textarea");
+    if (!ta) return;
+    let v = String(ta.value ?? "");
+    if (!v.trim()) {
+        v = `Strike against ${name}`;
+    } else if (/^(?:use|cast|—|-)\s*\S*\s*$/i.test(v.trim()) || /—\s*$|-\s*$/.test(v)) {
+        v = `${v.replace(/[\s—-]+$/, "")} ${name}`;
+    } else if (/\b(?:at|against|toward|on|vs\.?)\s+\S+\s*$/i.test(v)) {
+        v = v.replace(/\b(?:at|against|toward|on|vs\.?)\s+\S+\s*$/i, ` against ${name}`);
+    } else {
+        v = `${v.replace(/[\s.,;:]+$/, "")} against ${name}`;
+    }
+    ta.value = v;
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    ta.focus();
+    gmNotify(`Target: ${name}`, "info");
+}

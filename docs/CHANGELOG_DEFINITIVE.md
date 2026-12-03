@@ -52,3 +52,33 @@ Proven in a SillyTavern replica harness (same event names, awaited emitter, exac
 `Generate()` order): bolt ON → send → generation aborted, no LLM call, HP applied to
 sheets, quick reply posted; a 3-round fight resolves entirely in JS with +XP on
 victory and zero LLM calls until the fight ends.
+
+## 2.1.8 — natural attack text + the target button
+
+**Why typed attacks still said "Not a quick battle action":** the action parser
+only accepted verb-first commands ("Strike X", "Attack X", "Use [skill] on X").
+Anything a person actually types in roleplay — "I attack the kobold with my
+sword", "I swing my sword at the sentinel", "I'll attack now" — parsed as
+dialogue, and the quick battle stood aside for the LLM. The skill button worked
+because it writes an exactly-formatted command into the send bar.
+
+**Parser widening (core/saoCombat/saoActionParser.js):** subject prefixes
+("I", "I'll", "we"), first-person verb forms, more attack verbs (slash, stab,
+chop, slice, cleave, bash, punch, kick, lunge, charge, assault), weapon-then-
+target forms ("I stab my dagger at the goblin" -> target "goblin"), and a
+natural-language fallback that finds an attack verb anywhere in the message and
+extracts the target from the prepositional phrase. Ordinary roleplay ("I greet
+the shopkeeper", "I head to the market") stays dialogue — it never consumes a
+round and still goes to the story model.
+
+**Target button (new, inject/saoQuickBattle.js + style.css):** a crosshair next
+to the bolt by the send bar. It lists the Game Manager's live enemies — the same
+sheets the quick-battle engine fights (saoActive, HP > 0). Clicking a foe
+completes the pending command in the send bar: an empty bar becomes "Strike
+against <foe>", a skill command ("Use Sonic Leap [S21] — ") gains the target,
+and an existing target clause is replaced. The list refreshes on chat change,
+state change, and inputbar mount.
+
+Proven in the SillyTavern replica harness: typed natural attack, skill-button
+phrase, and target-button phrase all abort the generation with zero LLM calls;
+plain dialogue still falls through to the model (1 call). Suite: 119/119.

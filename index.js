@@ -5,7 +5,7 @@ import { registerUiStartup } from "./core/uiStartup.js";
 import { getExtensionTemplateFolder } from "./core/uiTemplate.js";
 import { installNativeWindowDrag } from "./core/uiDragFallback.js";
 
-const BOOTSTRAP_VERSION = "2.1.7";
+const BOOTSTRAP_VERSION = "2.1.8";
 const BOOT_LOG = "[SAO Game Manager]";
 let startupPromise = null;
 let mountedWindow = null;

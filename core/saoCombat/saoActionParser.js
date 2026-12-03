@@ -30,18 +30,37 @@ const SKILL_ALT = Array.from(NODE_NAME_INDEX.values())
     .map(escapeRe)
     .join("|");
 
-const USE_RE = new RegExp(`(?:use|cast|fire|throw|unleash|perform|execute|hit|strike with)\\s+(?:the\\s+)?(?:skill\\s+)?\\[?(${SKILL_ALT})\\]?(?:\\s+\\([A-Z0-9]+\\))?\\s*(?:on|against|at|toward|versus|vs\\.?|->)?\\s*([^.!?\n]*)?`, "i");
+const USE_RE = new RegExp(`(?:i\s+|i'll\s+|we\s+|let\s+me\s+)?(?:use|cast|fire|throw|unleash|perform|execute|hit|strike with)\\s+(?:the\\s+)?(?:skill\\s+)?\\[?(${SKILL_ALT})\\]?(?:\\s+\\([A-Z0-9]+\\))?\\s*(?:on|against|at|toward|versus|vs\\.?|->)?\\s*([^.!?\n]*)?`, "i");
 
-const GUARD_RE = /^\s*(?:i\\s+)?(?:guard|defend|brace|block|parry)\b(?:\s+(?:against|from|vs\.?)\s+(.*))?/i;
-const POTION_RE = /^\s*(?:use|drink|take|pop)\s+(?:(?:a|an|the|my)\s+)?(?:health\s+|healing\s+)?(?:potion|crystal)\b/i;
-const STRIKE_RE = new RegExp(`^\\s*(?:strike|attack|hit|slash|shoot|swing|stab|shoot at|basic attack)\\s+(?:with\\s+(?:my\\s+)?(?:sword|blade|weapon|gun|rapier|spear|knife|dagger|staff|club|axe)\\s*)?(?:at\\s+|against\\s+)?([^.\n!?]*)`, "i");
+const GUARD_RE = /^\s*(?:i\s+|i'm\s+|i'll\s+|we\s+)?(?:guard|defend|brace|block|parry|raise\s+(?:my|the)\s+(?:shield|guard))\b(?:\s+(?:against|from|vs\.?)\s+(.*))?/i;
+const POTION_RE = /^\s*(?:i\s+)?(?:use|drink|take|pop|quaff|gulp)\s+(?:(?:a|an|the|my)\s+)?(?:health\s+|healing\s+)?(?:potion|crystal|medicine)\b/i;
+const STRIKE_RE = new RegExp(`^\\s*(?:i(?:'m|\\s+will|\\s+am)?\\s+|i'll\\s+|we\\s+)?(?:strike|attack|hit|slash|shoot|swing|stab|chop|slice|cleave|bash|punch|kick|lunge|charge|basic attack|assault)\\s+(?:with\\s+(?:my\\s+)?(?:sword|blade|weapon|gun|rapier|spear|knife|dagger|staff|club|axe|bow|fists?)\\s*)?(?:at\\s+|against\\s+|toward\\s+)?(?:the\\s+|a\\s+|an\\s+|my\\s+)?([^.\\n!?]*)`, "i");
 const PARTY_DEFEND_RE = /^\s*(?:have\s+|let\s+|order\s+)?(?:my\s+|the\s+)?party\b.*\b(?:defend|guard|protect|hold)\b/i;
 const SWITCH_RE = /^\s*(?:switch|swap)\b/i;
+// Natural RP lines: the attack verb can appear anywhere in the message
+// ("I swing my sword at the kobold", "I'll attack the sentinel now").
+const ATTACK_ANYWHERE_RE = /\b(?:attack|strike|slash|stab|shoot|slice|cleave|chop|bash|hit|swing|lunge|charge|assault)\b/i;
+const TARGET_AFTER_PREP_RE = /\b(?:at|against|toward|towards|on|versus|vs\.?)\s+(?:the\s+|a\s+|an\s+|my\s+)?([A-Za-z0-9'’\-]+(?:\s+[A-Za-z0-9'’\-]+){0,4}?)(?=\s*[.,;:!?]|\s+(?:with|using|and|then|before|after|to|for)\b|\s*$)/i;
 
 // A target token: strip trailing punctuation, keep qualifier letters
 // ("Ruin Kobold Sentinel A", "Sentinel B", "Asuna").
 function cleanTarget(raw) {
-    return String(raw || "").replace(/[.,;:!?\s]+$/g, "").trim();
+    return String(raw || "")
+        // drop trailing junk and cut the phrase at verb-modifying conjunctions
+        // ("kobold with my sword" -> "kobold", "sentinel now" -> "sentinel")
+        .replace(/\s+(?:with|using|and|then|before|after|while|as)\s+.*$/i, "")
+        .replace(/\s+(?:now|again|hard|quickly|swiftly|twice|once)\s*$/i, "")
+        .replace(/^(?:the|a|an)\s+/i, "")
+        .replace(/[.,;:!?\s]+$/g, "")
+        .trim();
+}
+
+// "sword at the kobold" -> "kobold": when the strike capture begins with a
+// weapon word, the real target is the noun phrase after the preposition.
+function strikeTarget(raw) {
+    const s = String(raw || "").trim();
+    const m = /^(?:sword|blade|weapon|gun|rapier|spear|knife|dagger|staff|club|axe|bow|fists?)\s+(?:at|against|toward|towards)\s+(.+)$/i.exec(s);
+    return m ? m[1] : s.replace(/^(?:the|a|an)\s+/i, "");
 }
 
 export function parseSaoAction(text, context = {}) {
@@ -78,7 +97,7 @@ export function parseSaoAction(text, context = {}) {
     // 5. Basic weapon strike (uses equipped weapon Pow, no MP/CD).
     const strike = STRIKE_RE.exec(input);
     if (strike && strike[1]) {
-        return { kind: "strike", target: cleanTarget(strike[1]) };
+        return { kind: "strike", target: cleanTarget(strikeTarget(strike[1])) };
     }
 
     // 6. "Attack X" alone is also a strike.
@@ -92,6 +111,15 @@ export function parseSaoAction(text, context = {}) {
     // 8. Open/close panel phrases are NOT combat actions.
     if (/^(?:open|show|view|close)\b.*(?:skill tree|matrix|panel|menu|inventory)/i.test(input) || SWITCH_RE.test(input)) {
         return { kind: "noncombat" };
+    }
+
+    // 8.5 Natural RP fallback: the attack verb appears mid-sentence
+    // ("I swing my sword at the kobold", "I'll attack the sentinels!").
+    // The target comes from the prepositional phrase when present; otherwise
+    // the driver defaults to the first live foe.
+    if (ATTACK_ANYWHERE_RE.test(input)) {
+        const t = TARGET_AFTER_PREP_RE.exec(input);
+        return { kind: "strike", target: cleanTarget(t?.[1] || ""), natural: true };
     }
 
     // 9. Anything else: not a quick-battle action — ordinary dialogue. The
