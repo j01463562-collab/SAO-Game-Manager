@@ -115,12 +115,18 @@ test("Test D: Enemy shared pool vs individual pool, unknown level preservation, 
     const combatParsed = parseSao82Message(SAMPLE_V82_COMBAT);
     syncStateFromSao82(data, combatParsed, { chatId: "c3", mesId: 2, swipeId: 0 });
 
-    const troopers = data.enemies.find(e => /trooper/i.test(e.name));
+    // v2.2.0: ×3 expands into three individually targetable foes.
+    const troopers = data.enemies.filter(e => /trooper [abc]$/i.test(e.name));
     const lord = data.enemies.find(e => /kobold lord/i.test(e.name));
-    assert.ok(troopers);
-    assert.equal(troopers.saoSharedPool, true);
-    assert.equal(troopers.saoGroupCount, 3);
-    assert.equal(troopers.progression.level_known, false, "Shared mob group with no Lv preserves unknown level");
+    assert.equal(troopers.length, 3, "×3 must expand into 3 separate foes");
+    for (const t of troopers) {
+        assert.equal(t.saoSharedPool, false, "Foes are never merged into a shared pool");
+        assert.equal(t.saoGroupCount, 1);
+        assert.equal(t.progression.level_known, false, "Mob with no Lv preserves unknown level");
+        const h = t.resources.find(r => /^health$/i.test(r.name));
+        assert.equal(h.value, 210, "Each expanded foe carries the listed 210/300 bar");
+        assert.equal(h.max, 300);
+    }
 
     assert.ok(lord);
     assert.equal(lord.saoSharedPool, false);

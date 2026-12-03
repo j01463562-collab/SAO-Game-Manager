@@ -16,7 +16,7 @@ import {
     SAO_DAMAGE_RULES, clampInt, combatantHp, isDefeated, hasStatus,
     computeDamage, applyDamage, computeMultiHitDamage, capAoeTargets,
     applyStatus, removeStatus, tickStatuses, applyHeal, potionHeal,
-} from "./saoCombatMath.js";
+    rollAttackTier } from "./saoCombatMath.js";
 import { getSaoNode, effectivePower } from "../saoSkillCatalog.js";
 
 // The v5 engine's monster-tier XP bands (Normal rows; the resolver reads the
@@ -174,20 +174,37 @@ function liveFoes(state) {
 }
 
 // Basic weapon strike: Pow = weapon Pow (+mastery if sword/gun family).
-export function resolveStrike(state, player, target) {
+export function resolveStrike(state, player, target, rng = Math.random) {
     if (!target || isDefeated(target)) return { events: [], error: "No live target." };
     let pow = clampInt(player?.weaponPow ?? player?.weapon?.pow ?? 10, 1, 999);
     const w = String(player?.weapon?.name || player?.weaponName || "").toLowerCase();
     if (/sword|blade|rapier/.test(w)) pow += masteryBonus(player, { branch: "sword", type: "active" });
     if (/gun|rifle|pistol/.test(w)) pow += masteryBonus(player, { branch: "gun", type: "active" });
+    // Attack roll (v2.1.9): crit chance / accuracy / glancing blows.
+    // A HIDDEN attacker auto-crits (sneak attack); crt points add +1% each.
     const hidden = hasStatus(player, "HIDDEN");
-    const d = computeDamage(pow, target, { crit: hidden });
+    const crt = clampInt(player?.crt, 0, 90);
+    const roll = hidden ? { tier: "crit", crit: true, glance: false, hit: true }
+        : rollAttackTier(rng, "player", { crit: crt / 100 });
+    if (!roll.hit) {
+        return {
+            events: [{
+                actor: player.name, action: "strike", skillName: `Weapon strike (${player?.weapon?.name || player?.weaponName || "weapon"})`,
+                targetId: target.id, targetName: target.name, hpBefore: combatantHp(target), hpAfter: combatantHp(target),
+                damage: 0, pow, miss: true, crit: false, detail: `Pow ${pow} — the strike misses ${target.name}!`,
+                defeated: false,
+            }],
+        };
+    }
+    const d = computeDamage(pow, target, { crit: roll.crit, glance: roll.glance });
     const applied = applyDamage(target, d.dealt);
+    const tag = roll.crit ? "CRIT ×2! " : roll.glance ? "glancing (half) · " : "";
+    const why = roll.crit ? `Pow ${pow} ×2 crit − Armor ${d.armor} → ${d.dealt}` : roll.glance ? `Pow ${pow} halved (glance) − Armor ${d.armor} → ${d.dealt}` : `Pow ${pow} − Armor ${d.armor} → ${d.dealt}`;
     return {
         events: [{
             actor: player.name, action: "strike", skillName: `Weapon strike (${player?.weapon?.name || player?.weaponName || "weapon"})`,
             targetId: target.id, targetName: target.name, hpBefore: applied.before, hpAfter: applied.after,
-            damage: applied.amount, pow, crit: hidden, detail: `Pow ${pow} − Armor ${d.armor} → ${d.dealt}`,
+            damage: applied.amount, pow, crit: roll.crit, glance: roll.glance, detail: `${tag}${why}`,
             defeated: applied.after <= 0,
         }],
     };
@@ -237,13 +254,29 @@ export function resolveEnemyTurn(state, enemy, rng = Math.random) {
         move = "attack";
     }
     const guard = hasStatus(target, "GUARD");
-    const d = computeDamage(pow, target, { guard });
+    const crt = clampInt(enemy?.crt, 0, 90);
+    const roll = rollAttackTier(rng, "enemy", { crit: crt / 100 });
+    if (!roll.hit) {
+        return {
+            events: [{
+                actor: enemy.name, action: "enemy", move, targetId: target.id, targetName: target.name,
+                hpBefore: combatantHp(target), hpAfter: combatantHp(target), damage: 0, pow,
+                miss: true, crit: false, glance: false,
+                detail: `${move} on ${target.name} — ${target.name} dodges!`,
+                defeated: false,
+            }],
+            telegraphed: telegraph ? telegraph.name : null,
+        };
+    }
+    const d = computeDamage(pow, target, { guard, crit: roll.crit, glance: roll.glance });
     const applied = applyDamage(target, d.dealt);
+    const tag = roll.crit ? "CRIT ×2! " : roll.glance ? "glancing (half) · " : "";
     return {
         events: [{
             actor: enemy.name, action: "enemy", move, targetId: target.id, targetName: target.name,
             hpBefore: applied.before, hpAfter: applied.after, damage: applied.amount, pow,
-            detail: `${move}: Pow ${pow} − ${d.armor} Armor${guard ? " · guarded (halved)" : ""} → ${d.dealt}`,
+            crit: roll.crit, glance: roll.glance,
+            detail: `${move} on ${target.name}: ${tag}Pow ${pow}${roll.crit ? " ×2 crit" : roll.glance ? " halved (glance)" : ""} − ${d.armor} Armor${guard ? " · guarded (halved)" : ""} → ${d.dealt}`,
             defeated: applied.after <= 0,
         }],
         telegraphed: telegraph ? telegraph.name : null,

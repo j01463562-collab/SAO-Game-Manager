@@ -13,11 +13,14 @@ import {
     resolveSkillUse, resolveStrike, resolveEnemyTurn, setNextTelegraph, roundEndUpkeep,
 } from "./saoCombatEngine.js";
 import { parseSaoAction, validateSkillUse } from "./saoActionParser.js";
+import { rollAttackTier } from "./saoCombatMath.js";
+import { resolveQuickRound } from "./saoQuickBattleDriver.js";
+
 import {
     ensureJournal, beginEncounter, commitRound, completeEncounter,
     pendingNarration, markNarrated, buildNarrationBlock, activeEncounter, journalStatusLine,
 } from "./saoQuickBattleJournal.js";
-import { resolveQuickRound } from "./saoQuickBattleDriver.js";
+
 import { getSaoNode, effectivePower } from "../saoSkillCatalog.js";
 
 // ---- fixtures ----
@@ -444,6 +447,119 @@ test("parser accepts natural first-person attack phrasings", () => {
     assert.equal(parseSaoAction("I swing my sword at the kobold").target, "kobold");
     assert.equal(parseSaoAction("I'll attack the sentinel now").target, "sentinel");
     assert.equal(parseSaoAction("I stab my dagger at the goblin").target, "goblin");
+});
+
+// ===================== v2.1.9 ATTACK ROLL LAYER =====================
+
+test("crit chance is 10% for player attacks over 10k seeded rolls", () => {
+    let seed = 42;
+    const rng = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+
+    let crits = 0;
+    for (let i = 0; i < 10000; i++) if (rollAttackTier(rng, "player").crit) crits++;
+    const pct = crits / 10000;
+    assert.ok(pct > 0.09 && pct < 0.11, `crit rate ${pct} outside 9-11%`);
+});
+
+test("enemy attacks crit at 5%, miss at 15%, glance 6% window", () => {
+    let seed = 7;
+    const rng = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+
+    let crits = 0, misses = 0, glances = 0;
+    for (let i = 0; i < 10000; i++) {
+        const r = rollAttackTier(rng, "enemy");
+        if (r.crit) crits++;
+        if (!r.hit) misses++;
+        if (r.glance) glances++;
+    }
+    assert.ok(crits / 10000 > 0.04 && crits / 10000 < 0.06, "crit ~5%");
+    assert.ok(misses / 10000 > 0.13 && misses / 10000 < 0.17, "miss ~15%");
+    assert.ok(glances / 10000 > 0.04 && glances / 10000 < 0.08, "glance ~6%");
+});
+
+test("a glancing blow deals half damage (floor applies)", () => {
+    const foe = { armor: 1 };
+    const d = computeDamage(16, foe, { glance: true });
+    assert.equal(d.dealt, Math.max(1, Math.round(16 * 0.5) - 1));
+});
+
+test("a crit doubles Pow before armor", () => {
+    const foe = { armor: 1 };
+    const d = computeDamage(16, foe, { crit: true });
+    assert.equal(d.dealt, 31);
+});
+
+test("shared-HP group of N attacks N times per round", () => {
+    const state = {
+        player: { id: "p", name: "P", hp: 100, maxHp: 100, weaponPow: 16, statuses: [] },
+        party: [],
+        foes: [{ id: "f", name: "Group", hp: 40, maxHp: 40, armor: 1, dmg: 10, groupCount: 3, statuses: [] }],
+        saoCampaign: {},
+    };
+    // deterministic rng: always hit, never crit/glance (roll > all thresholds)
+    const r = resolveQuickRound(state, "Attack the group", { rng: () => 0.99 });
+    const enemyAttacks = r.events.filter(e => e.action === "enemy").length;
+    assert.equal(enemyAttacks, 3);
+    assert.ok(r.events.filter(e => e.action === "enemy").every(e => e.actor.includes("#")));
+});
+
+test("card text attributes enemy attacks to the enemy with target", () => {
+    const state = {
+        player: { id: "p", name: "P", hp: 100, maxHp: 100, weaponPow: 16, statuses: [] },
+        party: [],
+        foes: [{ id: "f", name: "Group", hp: 40, maxHp: 40, armor: 1, dmg: 10, groupCount: 2, statuses: [] }],
+        saoCampaign: {},
+    };
+    const r = resolveQuickRound(state, "Attack the group", { rng: () => 0.5 });
+    const g = r.cards.groups[0];
+    assert.ok(g.move.includes("Enemy attacks: 2"), g.move);
+    const enemyChip = g.effects[0].items.find(it => it.who.includes("#"));
+    assert.ok(enemyChip.text.includes("damage → P"), enemyChip.text);
+});
+
+
+// ===================== v2.2.0 SEPARATE FOES =====================
+
+test("two individually named foes keep independent HP and both retaliate", () => {
+    const state = {
+        player: { id: "p", name: "P", hp: 100, maxHp: 100, weaponPow: 16, statuses: [] },
+        party: [],
+        foes: [
+            { id: "f1", name: "Sentinels A", hp: 20, maxHp: 20, armor: 1, dmg: 10, statuses: [] },
+            { id: "f2", name: "Sentinels B", hp: 20, maxHp: 20, armor: 1, dmg: 10, statuses: [] },
+        ],
+        saoCampaign: {},
+    };
+    const r = resolveQuickRound(state, "Attack Sentinels A", { rng: () => 0.5 });
+    const hitA = r.events.find(e => e.targetId === "f1");
+    assert.ok(hitA, "the named target took the hit");
+    assert.equal(hitA.damage, 15);
+    const hitB = r.events.find(e => e.targetId === "f2");
+    assert.equal(hitB, undefined, "the other foe is untouched by the player's strike");
+    const enemyAttacks = r.events.filter(e => e.action === "enemy");
+    assert.equal(enemyAttacks.length, 2, "each live foe acts once");
+    assert.ok(state.foes[0].hp < 20, "A's pool dropped");
+    assert.equal(state.foes[1].hp, 20, "B's pool is untouched");
+    assert.ok(enemyAttacks.some(e => e.actor === "Sentinels A") && enemyAttacks.some(e => e.actor === "Sentinels B"), "attacks attributed to each foe by name");
+});
+
+test("targeting by full name, short name, or letter suffix picks the individual", () => {
+    const state = {
+        player: { id: "p", name: "P", hp: 100, maxHp: 100, weaponPow: 16, statuses: [] },
+        party: [],
+        foes: [
+            { id: "f1", name: "Ruin Kobold Sentinels A", hp: 20, maxHp: 20, armor: 1, dmg: 10, statuses: [] },
+            { id: "f2", name: "Ruin Kobold Sentinels B", hp: 20, maxHp: 20, armor: 1, dmg: 10, statuses: [] },
+        ],
+        saoCampaign: {},
+    };
+    for (const t of ["Ruin Kobold Sentinels B", "Sentinels B", "sentinel b", "B"]) {
+        const st2 = { ...state, foes: state.foes.map(f => ({ ...f })) };
+        const r = resolveQuickRound(st2, `I attack ${t}`, { rng: () => 0.5 });
+        const hit = r.events.find(e => e.action === "strike");
+        assert.ok(hit && hit.targetId === "f2", `targeting "${t}" must hit foe B`);
+        assert.equal(hit.damage, 15);
+    }
 });
 
 test("parser keeps ordinary roleplay as dialogue (never consumes a round)", () => {

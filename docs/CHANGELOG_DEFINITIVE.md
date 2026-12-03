@@ -82,3 +82,75 @@ state change, and inputbar mount.
 Proven in the SillyTavern replica harness: typed natural attack, skill-button
 phrase, and target-button phrase all abort the generation with zero LLM calls;
 plain dialogue still falls through to the model (1 call). Suite: 119/119.
+
+## 2.1.9 — enemy turns, crits, misses, and the card that reads like a battle
+
+**Why it felt like the enemies never fought:** they did — the engine resolved
+their attacks and your HP dropped — but the round card printed them as bare
+"8 damage" chips with no attacker, no target, no move name. The same fight that
+the engine was running read as if only you acted. Alongside that: nothing in
+the code ever rolled a critical hit (the ×2 multiplier existed in the math but
+no one called it), every attack landed 100% of the time, and a ×2 shared-HP
+group sheet attacked only once per round instead of once per member.
+
+**Attack roll layer (saoCombatMath.rollAttackTier):** every attack now rolls
+once. Player attacks: 10% CRIT (Pow ×2 before armor), 84% hit, 6% glancing
+blow (half damage), 10% miss ("X dodges!"). Enemy attacks: 5% CRIT, 79% hit,
+6% glance, 15% miss. A HIDDEN attacker auto-crits (sneak attack), and a
+combatant's `crt` points add +1% crit each. The roll is seeded-rng testable:
+10k-roll statistical tests pin 10%/5% crit and 15% enemy miss rates.
+
+**Group foes act per member:** a shared-HP group sheet with saoGroupCount N
+attacks N times per round, each labeled "Ruin Kobold Sentinels (#1)", "(#2)" —
+both attacks in your card, both subtracting from your HP. The telegraph row
+reads "winds up: <move> (Pow N) next round".
+
+**The card now reads like a battle log:** every row is "<attacker> — <result>
+→ <target>" with CRIT ×2!, glancing, MISS tags, and the round header shows
+"Your actions: N · Enemy attacks: M" so enemy attacks no longer count as your
+actions.
+
+**Turn discipline (unchanged, now visible):** one player message = one player
+action = one round (your action, allies' basic strikes, N enemy attacks,
+upkeep). You cannot act twice in a round because each message resolves
+exactly one intent; the enemy phase runs after your action every round.
+
+Verified in the SillyTavern replica harness: a 4-round fight against a ×2
+group — player HP 64→48→40→40 (enemies hitting every round), enemy pool
+38→23→8→0, victory +XP on the killing blow, the next message standing aside
+once the field is clear. Suite: 125/125 (6 new tests: statistical crit/miss,
+glance damage, group ×N, card attribution).
+
+## 2.2.0 — enemies are never merged: ×N expands into individually targetable foes
+
+**The change:** "Ruin Kobold Sentinels ×2" on the story HUD used to become ONE
+enemy sheet with a shared HP pool — you could not choose which target to
+attack, because there was only one target. Now ×N expands at parse time into
+N separate sheets — "Ruin Kobold Sentinels A" and "Ruin Kobold Sentinels B" —
+each with its own HP bar, each targetable by name ("attack Sentinel B"), by
+letter ("attack B"), or via the crosshair pick list. Never merged again.
+
+- **Parser** (sao82HudParser.parseCombatFoesLine): a "Name ×N" foes entry
+  expands into N foe objects, letter-suffixed A, B, C … (AA after Z), all
+  carrying the same listed stats. The "shared" keyword is now ignored — the
+  pool semantic is gone.
+- **Enemy sync** (sao82EnemySync): the shared-pool merge lookup and HP Pool
+  trait are removed; legacy merged sheets from old chats are normalized back
+  into individuals (pool flags cleared, ×N chip gone) on their next resync.
+- **Targeting** (driver.findTarget): full name, short name ("Sentinels B"),
+  or bare letter suffix ("B") all pick that exact foe. Attacking a dead foe
+  is rejected with "No live target matches … — pick a live foe" instead of
+  silently striking a different enemy.
+- **Per-foe turn order:** each live foe sheet acts once per round, its row
+  attributed by name. With two sentinels you see two attack rows.
+- **Victory accounting:** the victory card lists every foe defeated during
+  the encounter, and XP already earned from kills carries through a party
+  defeat (paid out at the next victory, then cleared — never granted twice).
+
+Old chats with an already-merged sheet: it keeps working (it still acts per
+member) until the story HUD next syncs, at which point the sheet splits into
+individuals.
+
+Suite: 127/127. New tests: two individually named foes keep independent HP;
+targeting by full name / short name / letter picks the individual; the ×2
+Foes line expands into two sheets (previously asserted the merged pool).

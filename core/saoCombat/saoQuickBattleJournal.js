@@ -189,22 +189,43 @@ export function roundCardsFor(journal, encounter) {
         const items = [];
         for (const ev of evs) {
             if (ev.action === "upkeep") continue;
-            const text = ev.defeated
-                ? `${ev.damage} damage — ${ev.targetName} DEFEATED`
-                : Number.isFinite(ev.damage) ? `${ev.damage} damage${ev.crit ? " (CRIT)" : ""}`
-                    : Number.isFinite(ev.healing) ? `heals ${ev.healing} HP`
-                        : `${ev.skillName || ev.move || "action"}`;
-            items.push({ who: ev.actor, text, tone: ev.action === "enemy" ? "bad" : ev.defeated ? "good" : "info", hint: ev.detail });
+            items.push({ who: ev.actor, text: eventChipText(ev), tone: eventTone(ev), hint: ev.detail });
         }
+        const playerActions = evs.filter(e => !["enemy", "enemy_skip", "tell", "upkeep"].includes(e.action)).length;
+        const enemyActions = evs.filter(e => e.action === "enemy").length;
         groups.push({
             result: `Round ${r}`,
             who: encounter.location || "SAO Quick Battle",
-            move: `${evs.filter(e => e.action !== "upkeep").length} resolved actions`,
-            story: eventLine(evs.find(e => e.action !== "upkeep") || evs[0]),
+            move: playerActions + enemyActions > 0
+                ? `Your actions: ${playerActions} · Enemy attacks: ${enemyActions}`
+                : `${evs.length} events`,
+            story: eventLine(evs.find(e => e.action !== "upkeep") && evs.find(e => e.action !== "tell" && e.action !== "upkeep") || evs[0]),
             effects: [{ who: "Round", items }],
         });
     }
     return { groups, over: encounter.status !== "active", round: encounter.rounds };
+}
+
+// One chip's text: what happened, to whom, with which roll outcome.
+function eventChipText(ev) {
+    if (ev.action === "tell") return String(ev.detail || "telegraphs next round").replace(/^[^:]*:\s*/, "");
+    if (ev.action === "enemy_skip") return `cannot act (${ev.detail || ""})`;
+    if (ev.miss) return `MISS — ${ev.targetName || "target"} dodges`;
+    if (ev.defeated) return `${ev.damage} damage — ${ev.targetName} DEFEATED`;
+    if (Number.isFinite(ev.damage)) {
+        const tag = ev.crit ? " (CRIT ×2!)" : ev.glance ? " (glancing, half damage)" : "";
+        return `${ev.damage} damage → ${ev.targetName || ""}${tag}`;
+    }
+    if (Number.isFinite(ev.healing)) return `heals ${ev.healing} HP`;
+    return `${ev.skillName || ev.move || "action"}`;
+}
+
+function eventTone(ev) {
+    if (ev.action === "enemy" || ev.action === "enemy_skip") return "bad";
+    if (ev.action === "tell") return "info";
+    if (ev.miss) return "bad";
+    if (ev.defeated || ev.crit) return "good";
+    return ev.action === "skill" ? "good" : "info";
 }
 
 // Compact status line for the HUD injection (current encounter state).

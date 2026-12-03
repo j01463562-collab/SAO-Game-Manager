@@ -48,8 +48,10 @@ export function syncCombatEnemies(data, combat, options = {}) {
     const activeFoeObjects = [];
     for (const foe of combat.foes || []) {
         if (!foe?.name) continue;
-        let enemy = data.enemies.find(e => normalizeNameKey(e?.name) === normalizeNameKey(foe.name))
-            || data.enemies.find(e => e?.saoSharedHp && foe.sharedHp && foeIdentityKey(e?.name) === foeIdentityKey(foe.name));
+        // v2.2.0: foes are never merged — each "Name ×N" line was expanded
+        // into individually named foes upstream ("Name A", "Name B"), so a
+        // plain exact-name lookup is all that is ever needed.
+        let enemy = data.enemies.find(e => normalizeNameKey(e?.name) === normalizeNameKey(foe.name));
 
         if (!enemy) {
             enemy = {
@@ -57,9 +59,9 @@ export function syncCombatEnemies(data, combat, options = {}) {
                 name: foe.name,
                 saoEnemy: true,
                 saoActive: true,
-                saoSharedHp: !!foe.sharedHp,
-                saoSharedPool: !!foe.sharedHp,
-                saoGroupCount: foe.count || 1,
+                saoSharedHp: false,
+                saoSharedPool: false,
+                saoGroupCount: 1,
                 saoDefeated: foe.hp != null && foe.hp <= 0,
                 progression: {
                     level: foe.level ?? null,
@@ -81,10 +83,9 @@ export function syncCombatEnemies(data, combat, options = {}) {
             if (enemy.name !== foe.name) { enemy.name = foe.name; changed = true; }
             if (enemy.saoEnemy !== true) { enemy.saoEnemy = true; changed = true; }
             if (enemy.saoActive !== true) { enemy.saoActive = true; changed = true; }
-            if (!!enemy.saoSharedHp !== !!foe.sharedHp) { enemy.saoSharedHp = !!foe.sharedHp; changed = true; }
-            if (!!enemy.saoSharedPool !== !!foe.sharedHp) { enemy.saoSharedPool = !!foe.sharedHp; changed = true; }
-            const nextCount = foe.count || 1;
-            if (enemy.saoGroupCount !== nextCount) { enemy.saoGroupCount = nextCount; changed = true; }
+            if (enemy.saoSharedHp) { enemy.saoSharedHp = false; changed = true; }
+            if (enemy.saoSharedPool) { enemy.saoSharedPool = false; changed = true; }
+            if (enemy.saoGroupCount !== 1) { enemy.saoGroupCount = 1; changed = true; }
             if (foe.level != null) {
                 enemy.progression = enemy.progression || {};
                 if (enemy.progression.level !== foe.level || !enemy.progression.level_known) {
@@ -119,17 +120,10 @@ export function syncCombatEnemies(data, combat, options = {}) {
             }
         }
 
-        if (foe.sharedHp) {
-            const poolTrait = enemy.traits.find(t => normalizeNameKey(t?.name) === "hp pool");
-            const desc = `Shared pool across ${foe.count || 2} foes`;
-            if (!poolTrait) {
-                enemy.traits.push({ id: makeId(), name: "HP Pool", value: desc });
-                changed = true;
-            } else if (poolTrait.value !== desc) {
-                poolTrait.value = desc;
-                changed = true;
-            }
-        }
+        // Legacy merged sheets from pre-2.2.0 chats: drop the pool trait so
+        // the sheet reads as one individual once it resyncs.
+        const poolIdx = enemy.traits.findIndex(t => normalizeNameKey(t?.name) === "hp pool");
+        if (poolIdx !== -1) { enemy.traits.splice(poolIdx, 1); changed = true; }
 
         activeFoeObjects.push(enemy);
     }

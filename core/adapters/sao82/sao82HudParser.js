@@ -456,9 +456,12 @@ function parseCombatFoesLine(line) {
             name = m[1].trim();
             inner = m[2].trim();
         }
-        const sharedHp = /\bshared\b/i.test(inner);
+        // v2.2.0: a "Name ×N" foes entry is EXPANDED into N separate,
+        // individually targetable foes ("Name A", "Name B", ...) with the
+        // same stats. Never merged into one sheet — the user picks targets.
         const countMatch = name.match(/[×x](\d+)\s*$/i);
         const count = countMatch ? Number(countMatch[1]) : 1;
+        const baseName = name.replace(/[×x]\d+\s*$/i, "").trim() || name;
 
         let level = null;
         let hp = null;
@@ -476,13 +479,24 @@ function parseCombatFoesLine(line) {
             hpMax = frac.max;
         }
 
-        const foeObj = { name, level, hp, hpMax };
-        if (count > 1) foeObj.count = count;
-        if (sharedHp) foeObj.sharedHp = true;
+        const foeObj = { name: baseName, level, hp, hpMax };
         if (armor != null) foeObj.armor = armor;
-        foes.push(foeObj);
+        if (count > 1) {
+            for (let i = 0; i < count; i++) {
+                foes.push({ ...foeObj, name: `${baseName} ${letterSuffix(i)}` });
+            }
+        } else {
+            foes.push(foeObj);
+        }
     }
     return foes;
+}
+
+// A, B, ... Z, AA, AB ... so ×3+ groups still get unique names.
+function letterSuffix(i) {
+    let n = i, out = "";
+    do { out = String.fromCharCode(65 + (n % 26)) + out; n = Math.floor(n / 26) - 1; } while (n >= 0);
+    return out;
 }
 
 function parseCombatPartyLine(line) {

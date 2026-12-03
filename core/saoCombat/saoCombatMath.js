@@ -23,7 +23,35 @@ export const SAO_DAMAGE_RULES = {
     // Multi-hit skills list one Pow per hit instance in hitCount.
     // Execute threshold for Assassinate-class finishers.
     executeThresholdPct: 30,
+    // ---- v2.1.9 attack roll layer ----
+    // Base CRIT chance per attack. Player attacks roll 10%, enemy attacks 5%.
+    // A combatant may carry crt (crit bonus points: 1 point = +1%).
+    critChancePlayer: 0.10,
+    critChanceEnemy: 0.05,
+    // Base hit chance. Below accChance a attack misses outright (0 damage);
+    // within glanceWindow of accChance it lands as a GLANCING blow (50% dmg).
+    accChancePlayer: 0.90,
+    accChanceEnemy: 0.85,
+    glanceWindow: 0.06,
+    glanceFactor: 0.5,
 };
+
+// Roll one attack's outcome tier: miss / glance / hit / crit.
+// chance overrides: { crit, hit } let callers apply combatant crt/eva stats.
+export function rollAttackTier(rng, side, bonuses = {}) {
+    const crit = clamp01((side === "player" ? SAO_DAMAGE_RULES.critChancePlayer : SAO_DAMAGE_RULES.critChanceEnemy)
+        + (Number(bonuses.crit) || 0));
+    const acc = clamp01((side === "player" ? SAO_DAMAGE_RULES.accChancePlayer : SAO_DAMAGE_RULES.accChanceEnemy)
+        + (Number(bonuses.acc) || 0));
+    const roll = rng();
+    if (roll < crit) return { tier: "crit", crit: true, glance: false, hit: true };
+    const glance = clamp01(acc - SAO_DAMAGE_RULES.glanceWindow);
+    if (roll < glance) return { tier: "hit", crit: false, glance: false, hit: true };
+    if (roll < acc) return { tier: "glance", crit: false, glance: true, hit: true };
+    return { tier: "miss", crit: false, glance: false, hit: false };
+}
+
+function clamp01(v) { return Math.max(0, Math.min(1, Number(v) || 0)); }
 
 export function clampInt(value, min, max) {
     const n = Math.trunc(Number(value) || 0);
@@ -64,6 +92,7 @@ export function computeDamage(incomingPow, target, opts = {}) {
     // state and execute thresholds); here we only apply the multiplier once.
     let work = pow;
     if (crit) work = Math.round(work * rules.critMultiplier);
+    if (opts.glance) work = Math.round(work * rules.glanceFactor);
     const armorApplied = pierce ? 0 : armor;
     let dealt = work - armorApplied;
     if (dealt < rules.damageFloor) dealt = rules.damageFloor;

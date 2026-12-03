@@ -281,9 +281,11 @@ test("compact unclosed COMBAT heading parses the user's displayed SAO battle pan
     assert.equal(parsed.detected, true);
     assert.equal(parsed.kind, "combat");
     assert.equal(parsed.combat.round, 1);
-    assert.deepEqual(parsed.combat.foes, [{
-        name: "Ruin Kobold Sentinels ×2", count: 2, sharedHp: true, level: 2, hp: 50, hpMax: 60,
-    }]);
+    // v2.2.0: ×2 expands into two individually targetable foes.
+    assert.deepEqual(parsed.combat.foes.map(f => ({ name: f.name, level: f.level, hp: f.hp, hpMax: f.hpMax })), [
+        { name: "Ruin Kobold Sentinels A", level: 2, hp: 50, hpMax: 60 },
+        { name: "Ruin Kobold Sentinels B", level: 2, hp: 50, hpMax: 60 },
+    ]);
     assert.deepEqual(parsed.combat.party, [{ name: "you", hp: 87, hpMax: 100, mp: null, mpMax: null }]);
     assert.equal(parsed.combat.skills[0].owner, "you");
     assert.equal(parsed.combat.skills[0].name, "Strike");
@@ -298,7 +300,8 @@ test("HTML-formatted panel output is normalized and parsed without losing its HU
         .replace(/⏳2/g, '<span style="color:orange">⏳2</span>')}\n</div></div>\n***`;
     const parsed = parseSaoV73Message(html);
     assert.equal(parsed.detected, true);
-    assert.equal(parsed.combat.foes[0].name, "Ruin Kobold Sentinels ×2");
+    assert.equal(parsed.combat.foes[0].name, "Ruin Kobold Sentinels A");
+    assert.equal(parsed.combat.foes.length, 2);
     assert.equal(parsed.combat.party[0].hp, 87);
     assert.equal(parsed.combat.skills[0].name, "Strike");
 });
@@ -316,14 +319,17 @@ test("combat HUD maps 'you' to the active SillyTavern persona and creates player
     assert.equal(player.progression.level, 1, "SAO clean-slate player starts at Lv 1 when no level is reported");
     assert.equal(player.progression.level_known, true);
     assert.equal(player.progression.skill_points, 1, "SAO clean-slate player starts with 1 SP");
-    const enemy = data.enemies.find(entry => entry.name === "Ruin Kobold Sentinels ×2");
-    assert.ok(enemy);
-    assert.equal(enemy.progression.level, 2);
-    assert.equal(enemy.saoEnemy, true);
-    assert.equal(enemy.saoGroupCount, 2);
-    assert.equal(enemy.saoSharedHp, true);
-    assert.equal(enemy.resources.find(entry => entry.name === "Health").value, 50);
-    assert.equal(enemy.resources.find(entry => entry.name === "Health").max, 60);
+    // v2.2.0: two separate enemy sheets, never merged.
+    const foes = data.enemies.filter(entry => /^Ruin Kobold Sentinels [AB]$/i.test(entry.name));
+    assert.equal(foes.length, 2);
+    for (const enemy of foes) {
+        assert.equal(enemy.progression.level, 2);
+        assert.equal(enemy.saoEnemy, true);
+        assert.equal(enemy.saoGroupCount, 1);
+        assert.equal(enemy.saoSharedHp, false);
+        assert.equal(enemy.resources.find(entry => entry.name === "Health").value, 50);
+        assert.equal(enemy.resources.find(entry => entry.name === "Health").max, 60);
+    }
     assert.equal(data.saoCampaign.identity.name, "Avery");
     assert.equal(data.saoCampaign.combat.party[0].name, "Avery");
     assert.match(data.saoCampaign.combat.turnOrder, /Avery/);

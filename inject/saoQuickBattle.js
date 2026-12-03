@@ -117,7 +117,10 @@ function buildCombatState(data) {
             sizeClass: statTraits.sizeClass,
             xpReward: statTraits.xp,
             drops: Array.isArray(e.drops) ? e.drops : (statTraits.drops || []),
+            // v2.2.0: foes are never merged anymore; legacy merged sheets
+            // from old chats still carry saoGroupCount and act per member.
             shared: !!e.saoSharedHp,
+            groupCount: Math.max(1, Math.trunc(Number(e.saoGroupCount ?? e.groupCount) || 1)),
             statuses: readSaoQuickRuntime(e).statuses,
             telegraph: readSaoQuickRuntime(e).telegraph,
             defeatRecorded: !!e.saoDefeated || readSaoQuickRuntime(e).defeatRecorded,
@@ -432,8 +435,8 @@ function captureSwipeStateFor(id, swipe) {
 function saoQuickReplyText(result, cards) {
     const lines = [`⚔ SAO QUICK BATTLE — ROUND ${result.round} (resolved mechanically)`];
     for (const g of cards?.groups || []) {
-        lines.push(`Round ${g.result}:`);
-        for (const fx of g.effects || []) for (const it of fx.items || []) lines.push(`  ${fx.who}: ${it.who} — ${it.text}`);
+        lines.push(`${g.result} (${g.move}):`);
+        for (const fx of g.effects || []) for (const it of fx.items || []) lines.push(`  ${it.who} — ${it.text}`);
     }
     if (result.outcome?.xp) {
         const xpText = result.outcome.xpApplied === false ? `+${result.outcome.xp} XP recorded (progression disabled)` : `+${result.outcome.xp} XP applied`;
