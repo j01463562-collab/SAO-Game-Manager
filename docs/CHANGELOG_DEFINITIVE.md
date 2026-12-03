@@ -22,3 +22,33 @@
 - `initSaoQuickBattle()` logs initialization so the hook chain is visible in the browser console.
 - Added `download/sao_gm_fix/quickbattle-diagnostic.js` — a paste-into-console script that checks every link the bolt needs (module load, gmInterceptor global, event API, settings flags, chat mode, bolt state, live enemies, player sheet) and prints a ✔/✘ report.
 - npm test: 117/117 pass; npm run build: PASS (unchanged behavior for healthy installs).
+
+## 2.1.7 — THE bolt fix (root cause found and corrected)
+
+**Bug:** with the SAO Quick Battle bolt ON, sending a combat action still went to the
+story LLM instead of resolving mechanically.
+
+**Root cause (verified against SillyTavern's own script.js):** inside `Generate()`,
+SillyTavern emits `GENERATION_AFTER_COMMANDS` **before** the user message is added to
+the chat (`sendMessageAsUser` → `MESSAGE_SENT`), and runs the generate interceptors
+only after both. The extension resolved quick rounds in the `GENERATION_AFTER_COMMANDS`
+handler — at which point `_pendingSao` was still null (the user's action had not been
+captured yet, because `MESSAGE_SENT` had not fired). So the round was never resolved,
+the interceptor found no result, never aborted, and the story model was called. The
+same ordering exists in ST 1.12.6 and the current release branch — the feature could
+never work for normal sends as wired.
+
+**Fix:** `saoQuickInterceptor` now resolves the round itself when it finds a pending
+action without a result (by then the user message exists in the chat, which is exactly
+what its `userMsgId === chat.length - 1` guard checks). Rejected actions still fall
+through to the story model; no-sheet/no-live-foes turns still stand aside (e.g. after
+the fight is over, the model narrates the aftermath).
+
+Also hardened the reply path: initialize `data.saoCampaign` defensively, guard
+`roundCardsFor` against a missing encounter, and tolerate hosts that don't expose
+`addOneMessage`.
+
+Proven in a SillyTavern replica harness (same event names, awaited emitter, exact
+`Generate()` order): bolt ON → send → generation aborted, no LLM call, HP applied to
+sheets, quick reply posted; a 3-round fight resolves entirely in JS with +XP on
+victory and zero LLM calls until the fight ends.

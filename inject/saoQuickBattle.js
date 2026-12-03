@@ -326,6 +326,13 @@ export function queueSaoHistoryForNarration() {
 }
 
 // The interceptor's SAO branch: only a fresh send with a resolved round.
+// SillyTavern's Generate() fires GENERATION_AFTER_COMMANDS BEFORE the user
+// message is added (MESSAGE_SENT) — so handleSaoQuickPreTurn often finds
+// _pendingSao still null and the round is not resolved by the time this
+// interceptor runs. The interceptor therefore resolves the round itself
+// when it finds a pending action without a result (the user message is
+// already in the chat here). This is what makes bolt-ON turns resolve
+// fully in JavaScript with zero LLM calls.
 export async function saoQuickInterceptor(_chat, _contextSize, abort, type) {
     const pending = _pendingSao;
     _pendingSao = null;
@@ -333,8 +340,13 @@ export async function saoQuickInterceptor(_chat, _contextSize, abort, type) {
     const chat = getContext()?.chat || [];
     const msg = chat[pending.userMsgId];
     if (pending.userMsgId !== chat.length - 1 || !msg?.is_user) return false;
-    const result = pending.result;
-    if (!result) return false;
+    let result = pending.result;
+    if (!result) {
+        // Pre-turn stood aside (normal-send event order on current ST).
+        // Resolve the round NOW, before deciding whether to abort.
+        result = await resolvePendingRoundNow(pending);
+    }
+    if (!result) return false; // no player sheet / no live foes: stand aside
     if (!result.ok) {
         // A rejected action does NOT consume a round: let the story generate
         // normally so the model can respond to the player's attempt in prose.
@@ -347,6 +359,30 @@ export async function saoQuickInterceptor(_chat, _contextSize, abort, type) {
     return true;
 }
 
+// Late resolution path used by saoQuickInterceptor when the pre-turn hook
+// could not run (ST adds the user message after GENERATION_AFTER_COMMANDS).
+async function resolvePendingRoundNow(pending) {
+    try {
+        const data = stateManager.getData();
+        const combatState = buildCombatState(data);
+        if (!combatState || !combatState.foes.length) {
+            logDebug("saoQuickBattle interceptor: no player sheet or no live foes — standing aside");
+            return null;
+        }
+        lastCombatState = combatState;
+        captureSnapshot(pending.userMsgId);
+        const result = resolveQuickRound(combatState, pending.actionText, {});
+        if (result.ok) {
+            syncBack(combatState, data, result);
+            stateManager.persist();
+        }
+        return result;
+    } catch (e) {
+        console.error("[SAO Game Manager] late round resolution failed:", e);
+        return null;
+    }
+}
+
 async function postSaoQuickReply(userMsgId, result) {
     const st = getContext();
     const chat = st.chat;
@@ -355,7 +391,7 @@ async function postSaoQuickReply(userMsgId, result) {
     stateManager.emitChange("sao_quick_round");
 
     const encounter = activeEncounterOf(data);
-    const cards = roundCardsFor(ensureJournal(data.saoCampaign), encounter);
+    const cards = encounter ? roundCardsFor(ensureJournal(data.saoCampaign), encounter) : [];
     const text = saoQuickReplyText(result, cards);
     const extra = { api: "manual", model: "SAO quick battle", gen_id: Date.now() };
     const message = {
@@ -373,7 +409,7 @@ async function postSaoQuickReply(userMsgId, result) {
     const eventTypes = getStEventTypes(st);
     captureSwipeStateFor(id, 0);
     if (eventTypes?.MESSAGE_RECEIVED) await st.eventSource.emit(eventTypes.MESSAGE_RECEIVED, id, "extension");
-    st.addOneMessage(message);
+    try { st.addOneMessage(message); } catch (e) { /* host may not expose addOneMessage; message is already in the chat */ }
     if (eventTypes?.CHARACTER_MESSAGE_RENDERED) await st.eventSource.emit(eventTypes.CHARACTER_MESSAGE_RENDERED, id, "extension");
     await saveChatConditional();
     logDebug(`saoQuickBattle: round ${result.round} posted as message ${id}`);
@@ -381,6 +417,7 @@ async function postSaoQuickReply(userMsgId, result) {
 
 let lastCombatState = null;
 function activeEncounterOf(data) {
+    if (!data?.saoCampaign) data.saoCampaign = {}; // defensive: round before any HUD sync
     const j = ensureJournal(data.saoCampaign);
     return j[j.length - 1] || null;
 }
