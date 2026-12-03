@@ -1,6 +1,12 @@
-# SAO Game Manager — Definitive Edition (v2.1.5)
+# SAO Game Manager — Definitive Edition (v2.3.1)
 
 A persistent world-state ledger, deterministic HUD synchronizer, Quest/Inventory/Cast/History suite, and Cardinal Quick Battle engine for **SillyTavern**, built and validated against **Sword Art Online RPG — The Living World (v8.2.0)**. The generic Game Manager systems remain available in non-SAO chats; legacy v7.3 parsing paths are retained for migration/reference but are not certified by the v8.2 validation report.
+
+**v2.3.1 — Stable Packaging Fix:** the bolt-ON quick battle "does nothing" symptom caused by the v2.3.0 release zip is fixed. The zip now carries the extension at the archive root (no nested `SAO-Game-Manager/` folder), so SillyTavern finds `manifest.json` and registers `gmInterceptor` correctly. All v2.3.0 features are preserved.
+
+**v2.3.0 — Cardinal System (Phase 3):** floors 1–100 gate registry with seeded Monster Factory and 14 canon ally presets (independent stats and AI roles: striker/tank/healer/scout/sniper/adviser), Boss Bar/Phase parsing with Phase 2 Overdrive (+30% DMG below 50% HP), explicit Armor 0 fidelity, `@spawnId` tracking, and automatic next-floor unlock on boss defeat in Quick Battle. Extended 72-node skill tree branches (Rapier, Dual Blades, Heavy/Spear, Defense stances: Guard, Parry Timing, Iron Guard, Immortal Object, Provoke, Aegis Wall, Cross Block).
+
+**v2.2.0 — Separate Foes:** enemy groups ("×N") are never merged into shared pools anymore. A "Ruin Kobold Sentinels ×2" HUD line expands into two individually targetable sheets — "Sentinels A" and "Sentinels B" — each with its own HP bar and turns. Target by name, by letter ("attack B"), or via the crosshair pick list. Attacking a dead foe is rejected ("pick a live foe") instead of silently striking a different enemy, and the victory card lists every foe defeated during the encounter.
 
 ---
 
@@ -41,7 +47,7 @@ A persistent world-state ledger, deterministic HUD synchronizer, Quest/Inventory
 1. Open SillyTavern → **Extensions** (boxes icon) → **Install Extension**.
 2. Paste:
    ```text
-   https://github.com/j01463562-collab/SAO-Game-Manager
+   https://github.com/j01463562-collab/SAO-Manager-Stable
    ```
 3. Click **Install for me** and reload SillyTavern.
 

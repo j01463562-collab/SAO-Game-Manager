@@ -13,7 +13,11 @@ test("manifest UI entry points exist at the extension root", () => {
     assert.equal(manifest.css, "style.css");
     assert.ok(fs.existsSync(path.join(root, manifest.js)), `Missing ${manifest.js}`);
     assert.ok(fs.existsSync(path.join(root, manifest.css)), `Missing ${manifest.css}`);
-    assert.equal(manifest.version, JSON.parse(read("package.json")).version);
+    // package.json exists only in the dev harness tree; a packaged repo
+    // (stable-replica layout) ships the manifest as the version source.
+    if (fs.existsSync(path.join(root, "package.json"))) {
+        assert.equal(manifest.version, JSON.parse(read("package.json")).version);
+    }
 });
 
 test("HTML template includes the required floating window and settings controls exactly once", () => {
